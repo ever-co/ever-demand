@@ -117,6 +117,111 @@ describe('SOCKET_ACCESS', () => {
 	});
 });
 
+describe("store product writes: a store's own store only (T-2963)", () => {
+	const t = '0000000000000000000000aa';
+	const storeA = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+	const carrier = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'carrier' as const },
+	};
+
+	/** warehouse-products listeners that change a store's products */
+	const writes = Object.keys(SOCKET_ACCESS)
+		.filter(
+			(key) =>
+				key.startsWith('warehouse-products.') &&
+				SOCKET_ACCESS[key] !== 'public',
+		)
+		.sort();
+
+	it('covers every product write of a store', () => {
+		expect(writes).toEqual(
+			[
+				'add',
+				'changePrice',
+				'changeProductAvailability',
+				'changeProductDelivery',
+				'changeProductTakeaway',
+				'decreaseCount',
+				'decreaseSoldCount',
+				'increaseCount',
+				'increaseSoldCount',
+				'remove',
+				'saveUpdated',
+			].map((method) => `warehouse-products.${method}`),
+		);
+	});
+
+	it("lets a store login change its own store's products, never another store's", () => {
+		for (const key of writes) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([
+				key,
+				isAllowed(access, storeA, ['storeA', 'p', 1]),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(access, storeA, ['storeB', 'p', 1]),
+			]).toEqual([key, false]);
+			// no store id, or one that is not a plain id
+			expect([key, isAllowed(access, storeA)]).toEqual([key, false]);
+			expect([key, isAllowed(access, storeA, [['storeA']])]).toEqual([
+				key,
+				false,
+			]);
+		}
+	});
+
+	it('lets admins (any tenant role) change the products of every store of their tenant', () => {
+		for (const key of writes) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], staff, ['storeB']),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], carrier, ['storeA']),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('reads the store id from the first argument, the warehouseId of each listener', () => {
+		const source = fs.readFileSync(
+			path.join(
+				__dirname,
+				'..',
+				'..',
+				'..',
+				'services',
+				'warehouses',
+				'WarehousesProductsService.ts',
+			),
+			'utf8',
+		);
+
+		for (const key of writes) {
+			const method = key.split('.')[1];
+			const firstParam = new RegExp(
+				`@asyncListener\\(\\)\\s*async\\s+${method}\\s*\\(\\s*(\\w+)\\s*:`,
+			).exec(source)?.[1];
+
+			expect([key, firstParam]).toEqual([key, 'warehouseId']);
+		}
+	});
+});
+
 describe('invite.create', () => {
 	const tenantCtx = { tenantId: '0000000000000000000000aa' };
 	const adminCtx = {

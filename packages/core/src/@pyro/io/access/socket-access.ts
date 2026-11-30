@@ -4,8 +4,9 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * Who may call a socket.io (pyro RPC) listener, `<router>.<method>`. Same
  * levels as GRAPHQL_ACCESS: `platform` (no tenant needed), `public` (anyone,
  * inside the tenant of the socket), roles (the login token sent in the
- * handshake `auth.token`), `superAdmin`. A listener without an entry is
- * refused (socket-access.spec.ts keeps the table complete).
+ * handshake `auth.token`; `ownRecord` reads the listener argument at that
+ * position), `superAdmin`. A listener without an entry is refused
+ * (socket-access.spec.ts keeps the table complete).
  *
  * The roles come from the handshake: the merchant, carrier and admin apps
  * send their login token there (common-angular SOCKET_AUTH) and reconnect
@@ -21,6 +22,14 @@ const manager = {
 	adminRoles: ['owner', 'admin'] as any,
 };
 const store = { roles: ['admin', 'warehouse'] as any };
+/**
+ * a store login on its own store only: the first argument (`warehouseId`)
+ * must be its id; admins on every store of the tenant
+ */
+const ownStore = {
+	roles: ['admin', 'warehouse'] as any,
+	ownRecord: { roles: ['warehouse'] as any, arg: 0 },
+};
 /** creates logins (members): owners / admins of the tenant, and stores for their carriers */
 const storeManager = {
 	roles: ['admin', 'warehouse'] as any,
@@ -157,17 +166,17 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'warehouse-products.getAvailable': 'public',
 	'warehouse-products.getTopProducts': 'public',
 	'warehouse-products.getProduct': 'public',
-	'warehouse-products.remove': store,
-	'warehouse-products.add': store,
-	'warehouse-products.increaseCount': store,
-	'warehouse-products.increaseSoldCount': store,
-	'warehouse-products.saveUpdated': store,
-	'warehouse-products.changePrice': store,
-	'warehouse-products.decreaseCount': store,
-	'warehouse-products.decreaseSoldCount': store,
-	'warehouse-products.changeProductAvailability': store,
-	'warehouse-products.changeProductTakeaway': store,
-	'warehouse-products.changeProductDelivery': store,
+	'warehouse-products.remove': ownStore,
+	'warehouse-products.add': ownStore,
+	'warehouse-products.increaseCount': ownStore,
+	'warehouse-products.increaseSoldCount': ownStore,
+	'warehouse-products.saveUpdated': ownStore,
+	'warehouse-products.changePrice': ownStore,
+	'warehouse-products.decreaseCount': ownStore,
+	'warehouse-products.decreaseSoldCount': ownStore,
+	'warehouse-products.changeProductAvailability': ownStore,
+	'warehouse-products.changeProductTakeaway': ownStore,
+	'warehouse-products.changeProductDelivery': ownStore,
 	'warehouse.getAllActive': 'public',
 	'warehouse.getAllStores': store,
 	'warehouse.register': manager,

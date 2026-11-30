@@ -174,6 +174,94 @@ describe('isAllowed', () => {
 	});
 });
 
+describe("store product writes: a store's own store only (T-2963)", () => {
+	const t = '0000000000000000000000aa';
+	const storeA: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' },
+	};
+	const staff: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'a', role: 'admin', tenantRole: 'staff' },
+	};
+	const customer: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'user' },
+	};
+	const ops = [
+		'addWarehouseProducts',
+		'removeWarehouseProducts',
+		'updateWarehouseProduct',
+	];
+
+	it("lets a store login change its own store's products, never another store's", () => {
+		for (const op of ops) {
+			const access = GRAPHQL_ACCESS[op];
+
+			expect([
+				op,
+				isAllowed(access, storeA, { warehouseId: 'storeA' }),
+			]).toEqual([op, true]);
+			expect([
+				op,
+				isAllowed(access, storeA, { warehouseId: 'storeB' }),
+			]).toEqual([op, false]);
+			expect([op, isAllowed(access, storeA)]).toEqual([op, false]);
+			expect([op, isAllowed(access, storeA, { id: 'storeA' })]).toEqual([
+				op,
+				false,
+			]);
+		}
+	});
+
+	it('lets admins (any tenant role) change the products of every store of their tenant', () => {
+		for (const op of ops) {
+			expect([
+				op,
+				isAllowed(GRAPHQL_ACCESS[op], staff, { warehouseId: 'storeB' }),
+			]).toEqual([op, true]);
+			expect([
+				op,
+				isAllowed(GRAPHQL_ACCESS[op], customer, {
+					warehouseId: 'storeA',
+				}),
+			]).toEqual([op, false]);
+		}
+	});
+
+	it('names an argument every such operation has in the schema', () => {
+		const root = path.join(__dirname, '..');
+		const schema: string[] = [];
+		const walk = (dir: string) => {
+			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+				const full = path.join(dir, entry.name);
+				if (entry.isDirectory()) walk(full);
+				else if (entry.name.endsWith('.graphql'))
+					schema.push(fs.readFileSync(full, 'utf8'));
+			}
+		};
+		walk(root);
+
+		const own = Object.entries(GRAPHQL_ACCESS).filter(
+			([, access]) => typeof access === 'object' && access.ownRecord,
+		);
+		expect(own.map(([op]) => op).sort()).toEqual(ops);
+
+		for (const [op, access] of own) {
+			const arg = (access as { ownRecord: { arg: string } }).ownRecord
+				.arg;
+			const params = new RegExp(`\\b${op}\\s*\\(([^)]*)\\)`).exec(
+				schema.join('\n'),
+			)?.[1];
+
+			expect([
+				op,
+				new RegExp(`\\b${arg}\\s*:\\s*String!`).test(params ?? ''),
+			]).toEqual([op, true]);
+		}
+	});
+});
+
 /** `<Type>.<field>` of every @ResolveField of the resolvers. */
 function fieldResolvers(): string[] {
 	const root = path.join(__dirname, '..');

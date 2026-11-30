@@ -81,7 +81,8 @@ export class GraphQLAccessGuard implements CanActivate {
 		const ctx: TenantCtx | undefined =
 			TenantContext.current() ?? gql.getContext()?.tenantCtx;
 
-		if (isAllowed(access, ctx)) {
+		// the arguments, for rules on the caller's own record (a store's own id)
+		if (isAllowed(access, ctx, gql.getArgs())) {
 			return true;
 		}
 

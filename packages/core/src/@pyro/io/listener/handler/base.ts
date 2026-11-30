@@ -175,14 +175,15 @@ export abstract class BaseListenerHandler<T> implements IListenerHandler<T> {
 
 	/**
 	 * Why the socket (its tenant and handshake login) may not call this
-	 * listener, or null when it may. Default deny: see SOCKET_ACCESS.
+	 * listener with `args` (the arguments the listener gets), or null when it
+	 * may. Default deny: see SOCKET_ACCESS.
 	 */
-	protected accessError(): Error | null {
+	protected accessError(args: readonly unknown[]): Error | null {
 		const key = socketAccessKey(this.routerName, this._listener.name);
 		const access = SOCKET_ACCESS[key];
 		const ctx = TenantContext.capture();
 
-		if (isAllowed(access, ctx)) {
+		if (isAllowed(access, ctx, args)) {
 			return null;
 		}
 
