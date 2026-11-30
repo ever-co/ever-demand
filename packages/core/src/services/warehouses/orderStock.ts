@@ -18,7 +18,8 @@ type StockCounts = Pick<
  * The database runs without a replica set, so there are no transactions.
  * An order change that takes stock therefore goes: takeOrderStock() for
  * every line, then save the order (putOrderStockBack() when the save
- * fails), and raise the sold counts last with increaseOrderSoldCounts().
+ * fails), and raise the sold counts last with increaseOrderSoldCounts(),
+ * which only logs a count it cannot raise: the order is saved by then.
  */
 
 /**
@@ -86,15 +87,31 @@ export async function putOrderStockBack(
 
 /**
  * Raises the sold counts of the order lines, once the order holds them.
+ * The order and its stock are already saved by then, and a sold count is
+ * only a statistic: a line whose count cannot be raised (the store removed
+ * the product meanwhile, or the write failed) is logged, the other lines
+ * are still raised, and this never throws, so the saved order is returned.
  */
 export async function increaseOrderSoldCounts(
 	stock: StockCounts,
+	log: Logger,
 	warehouseId: string,
 	lines: OrderStockLine[]
 ): Promise<void> {
-	await Promise.all(
-		lines.map(({ productId, count }) =>
+	const results = await Promise.allSettled(
+		lines.map(async ({ productId, count }) =>
 			stock.increaseSoldCount(warehouseId, productId, count)
 		)
 	);
+
+	results.forEach((result, i) => {
+		if (result.status === 'rejected') {
+			const { productId, count } = lines[i];
+
+			log.error(
+				{ warehouseId, productId, count, err: result.reason },
+				'Order could not raise the sold count of a product'
+			);
+		}
+	});
 }

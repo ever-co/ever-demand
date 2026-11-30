@@ -1386,8 +1386,11 @@ export class OrdersService extends DBService<Order>
 			);
 		}
 
+		// The order is saved: a sold count that cannot be raised is only
+		// logged, so the call still returns the saved order.
 		await increaseOrderSoldCounts(
 			this.warehousesProductsService,
+			this.log,
 			order.warehouseId,
 			stockLines
 		);

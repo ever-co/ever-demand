@@ -572,6 +572,46 @@ describe('OrdersService order product changes', () => {
 			expect(updateIfMatches).not.toHaveBeenCalled();
 		});
 
+		it('returns the saved order when a sold count cannot be raised', async () => {
+			// The store removed p3 after the order took its stock: its sold
+			// count write throws, but the order and its stock are saved.
+			const removed = new Error('Cannot find product');
+			stock.increaseSoldCount.mockImplementation(
+				async (_store, productId) => {
+					if (productId === 'p3') {
+						throw removed;
+					}
+				}
+			);
+
+			const order = await service.addProducts(
+				ORDER_ID,
+				[
+					{ productId: 'p1', count: 2 },
+					{ productId: 'p3', count: 4 },
+				],
+				STORE_ID
+			);
+
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(order.products).toHaveLength(3);
+			// the other line is still counted, and the order keeps its stock
+			expect(stock.increaseSoldCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 2],
+				[STORE_ID, 'p3', 4],
+			]);
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{
+					warehouseId: STORE_ID,
+					productId: 'p3',
+					count: 4,
+					err: removed,
+				},
+				expect.any(String)
+			);
+		});
+
 		it('a failed order save puts the stock back', async () => {
 			updateIfMatches.mockRejectedValueOnce(
 				new Error('order write failed')

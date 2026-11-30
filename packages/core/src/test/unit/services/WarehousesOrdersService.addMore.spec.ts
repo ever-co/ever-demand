@@ -333,6 +333,42 @@ describe('WarehousesOrdersService.addMore stock accounting', () => {
 		expect(sold).toEqual({ p1: 1, p2: 0 });
 	});
 
+	it('returns the saved order when a sold count cannot be raised', async () => {
+		// The store removed p1 after the order took its stock: its sold
+		// count write throws, but the order and its stock are saved.
+		const removed = new Error('Cannot find product');
+		const raiseSold =
+			warehousesProductsService.increaseSoldCount.getMockImplementation()!;
+		warehousesProductsService.increaseSoldCount.mockImplementation(
+			async (w, productId, count) => {
+				if (productId === 'p1') {
+					throw removed;
+				}
+				return raiseSold(w, productId, count);
+			}
+		);
+
+		const order = await service.addMore('w1', 'u1', 'o1', [
+			{ productId: 'p1', count: 1 },
+			{ productId: 'p2', count: 2 },
+		]);
+
+		expect(ordersService.updateOne).toHaveBeenCalledTimes(1);
+		expect(order.products.map((p) => p.product.id)).toEqual([
+			'p1',
+			'p1',
+			'p2',
+		]);
+		// the order keeps its stock, and the other line is still counted
+		expect(stock).toEqual({ p1: 3, p2: 1 });
+		expect(warehousesProductsService.increaseCount).not.toHaveBeenCalled();
+		expect(sold).toEqual({ p1: 1, p2: 2 });
+		expect((service as any).log.error).toHaveBeenCalledWith(
+			{ warehouseId: 'w1', productId: 'p1', count: 1, err: removed },
+			expect.any(String)
+		);
+	});
+
 	it('puts the new lines back in stock when the order cannot be saved', async () => {
 		let stockAtSave: typeof stock | undefined;
 		const saveError = new Error('order save failed');

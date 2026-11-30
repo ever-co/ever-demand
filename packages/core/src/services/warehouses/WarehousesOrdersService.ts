@@ -723,12 +723,14 @@ export class WarehousesOrdersService
 		);
 	}
 
+	/** See increaseOrderSoldCounts() (orderStock.ts): it never throws. */
 	private _increaseSoldCount(
 		orderProducts: IOrderProductCreateObject[],
 		warehouseId: string
 	): Promise<void> {
 		return increaseOrderSoldCounts(
 			this.warehousesProductsService,
+			this.log,
 			warehouseId,
 			orderStockLines(orderProducts)
 		);
