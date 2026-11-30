@@ -12,7 +12,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { ToasterService } from '@app/@core/toaster';
 import { WizardComponent } from '@app/@shared/wizard';
 import { LocalDataSource } from '@app/@shared/smart-table';
-import { Subject } from 'rxjs';
+import { firstValueFrom, Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { TranslateService } from '@ngx-translate/core';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
@@ -21,8 +21,7 @@ import { WarehouseProductsRouter } from '@modules/client.common.angular2/routers
 import Warehouse from '@modules/server.common/entities/Warehouse';
 import { ILocaleMember } from '@modules/server.common/interfaces/ILocale';
 import { ProductLocalesService } from '@modules/client.common.angular2/locale/product-locales.service';
-import { WarehouseRouter } from '@modules/client.common.angular2/routers/warehouse-router.service';
-import { Store } from '@app/@core/data/store.service';
+import { WarehousesService } from '@app/@core/data/warehouses.service';
 
 const SHOW_TOP_PRODUCTS_QUANTITY: number = 10;
 
@@ -49,10 +48,9 @@ export class WarehouseProductsViewComponent
 	constructor(
 		private warehouseProductsRouter: WarehouseProductsRouter,
 		private _productLocalesService: ProductLocalesService,
-		private warehouseRouter: WarehouseRouter,
 		private readonly _router: Router,
 		private toasterService: ToasterService,
-		private readonly store: Store,
+		private readonly _warehousesService: WarehousesService,
 	) {}
 
 	ngOnChanges() {
@@ -62,11 +60,22 @@ export class WarehouseProductsViewComponent
 		this._getTopWarehouseProducts();
 	}
 
-	removeProduct(warehouseProduct: WarehouseProduct) {
-		this.warehouse.products = this.warehouse.products.filter(
-			(p: WarehouseProduct) => p.id !== warehouseProduct.id,
-		);
-		this.warehouseRouter.save(this.warehouse, this.store.token);
+	async removeProduct(warehouseProduct: WarehouseProduct) {
+		// One server write that takes out only this product: saving the store
+		// copy would write back the stock and sold counts it read, undoing
+		// orders placed since.
+		try {
+			await firstValueFrom(
+				this._warehousesService.removeProductsById(this.warehouse.id, [
+					warehouseProduct.productId,
+				]),
+			);
+		} catch (error) {
+			this.toasterService.pop(
+				'error',
+				`Can't remove the product: ${error.message}`,
+			);
+		}
 	}
 
 	editProduct(warehouseProduct: WarehouseProduct) {

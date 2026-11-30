@@ -12,15 +12,14 @@ import { SetupMerchantProductsCatalogComponent } from './products-catalog/produc
 import { SetupMerchantAddProductsComponent } from './add-products/add-products.component';
 import WarehouseProduct from '@modules/server.common/entities/WarehouseProduct';
 import { WarehouseProductsRouter } from '@modules/client.common.angular2/routers/warehouse-products-router.service';
-import { Subject, Subscription } from 'rxjs';
-import { takeUntil, first } from 'rxjs/operators';
+import { firstValueFrom, Subject, Subscription } from 'rxjs';
+import { takeUntil } from 'rxjs/operators';
 import { WarehouseProductsComponent } from '@app/@shared/warehouse-product/forms/warehouse-products-table';
 import { SetupMerchantProductMutationComponent } from './product-mutation/product-mutation.component';
-import { WarehouseRouter } from '@modules/client.common.angular2/routers/warehouse-router.service';
 import { NotifyService } from '@app/@core/services/notify/notify.service';
 import Product from '@modules/server.common/entities/Product';
 import { Router } from '@angular/router';
-import { Store } from '@app/@core/data/store.service';
+import { WarehousesService } from '@app/@core/data/warehouses.service';
 
 @Component({
 	standalone: false,
@@ -68,10 +67,9 @@ export class SetupMerchantProductsComponent implements OnChanges, OnDestroy {
 
 	constructor(
 		private warehouseProductsRouter: WarehouseProductsRouter,
-		private warehouseRouter: WarehouseRouter,
 		private notifyService: NotifyService,
 		private router: Router,
-		private readonly store: Store,
+		private readonly warehousesService: WarehousesService,
 	) {}
 
 	get haveProductsForAdd() {
@@ -126,16 +124,14 @@ export class SetupMerchantProductsComponent implements OnChanges, OnDestroy {
 	async removeProduct({ data }) {
 		try {
 			if (this.storeId) {
-				const store = await this.warehouseRouter
-					.get(this.storeId, true)
-					.pipe(first())
-					.toPromise();
-
-				store.products = store.products.filter(
-					(p: WarehouseProduct) => p.productId !== data.id,
+				// One server write that takes out only this product: saving the
+				// store copy would write back the stock and sold counts it
+				// read, undoing orders placed since.
+				await firstValueFrom(
+					this.warehousesService.removeProductsById(this.storeId, [
+						data.id,
+					]),
 				);
-
-				await this.warehouseRouter.save(store, this.store.token);
 			} else {
 				throw new Error("Store id don't exist");
 			}

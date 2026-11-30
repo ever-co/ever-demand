@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { Apollo } from 'apollo-angular';
 import { ApolloTestingController } from 'apollo-angular/testing';
 import { firstValueFrom } from 'rxjs';
 import Warehouse from '@modules/server.common/entities/Warehouse';
@@ -6,6 +7,7 @@ import {
 	expectOperation,
 	setupApolloTesting,
 } from '../../../testing/apollo-testing';
+import { DEFAULT_OPTIONS } from '../../graphql/graphql.providers';
 import { WarehousesService } from './warehouses.service';
 
 describe('WarehousesService (GraphQL)', () => {
@@ -88,5 +90,42 @@ describe('WarehousesService (GraphQL)', () => {
 		expect(op.operation.variables).toEqual({ ids: ['w1', 'w2'] });
 		op.flush({ data: { removeWarehousesByIds: null } });
 		await expect(result).resolves.toBeTruthy();
+	});
+
+	it('removeProductsById() sends the store id and the product ids of removeWarehouseProducts', async () => {
+		const result = firstValueFrom(
+			service.removeProductsById('w1', ['p1', 'p2']),
+		);
+		const op = await expectOperation(controller, 'RemoveProductsByIds');
+		expect(op.operation.variables).toEqual({
+			warehouseId: 'w1',
+			productsIds: ['p1', 'p2'],
+		});
+		op.flush({ data: { removeWarehouseProducts: true } });
+		await expect(result).resolves.toMatchObject({
+			data: { removeWarehouseProducts: true },
+		});
+	});
+
+	it('removeProductsById() fails when the server refuses, with the app mutate errorPolicy "all"', async () => {
+		// the app's defaults (graphql.providers.ts): a refused mutation
+		// resolves with the errors instead of failing
+		const apollo = TestBed.inject(Apollo);
+		apollo.client.defaultOptions = {
+			...apollo.client.defaultOptions,
+			mutate: { ...DEFAULT_OPTIONS.mutate, fetchPolicy: 'no-cache' },
+		} as any;
+
+		const result = firstValueFrom(
+			service.removeProductsById('w1', ['not-an-id']),
+		);
+		const op = await expectOperation(controller, 'RemoveProductsByIds');
+		op.flush({
+			errors: [{ message: 'There is no product with the id not-an-id!' }],
+		});
+
+		await expect(result).rejects.toThrow(
+			'There is no product with the id not-an-id!',
+		);
 	});
 });

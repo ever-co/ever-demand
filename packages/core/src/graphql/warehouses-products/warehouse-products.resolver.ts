@@ -58,8 +58,12 @@ export class WarehouseProductsResolver {
 			warehouseId,
 			productsIds,
 		}: { warehouseId: string; productsIds: string[] }
-	) {
-		return this._warehousesProductsService.remove(warehouseId, productsIds);
+	): Promise<boolean> {
+		await this._warehousesProductsService.remove(warehouseId, productsIds);
+
+		// the schema's answer is a Boolean: the products list it returns
+		// made every call answer with an error, also when it removed them
+		return true;
 	}
 
 	@Mutation()

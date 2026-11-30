@@ -142,7 +142,10 @@ describe('WarehousesService.save protected fields', () => {
 		expect(updateObject.contactEmail).toBe('store@example.com');
 	});
 
-	it('writes the products as refs (product ids), also when they were read populated', async () => {
+	// The products (stock, sold counts) change only through the
+	// warehouse-products listeners: the caller's copy may be older than the
+	// last order, or miss a product added since (T-2932).
+	it('never writes the products, also when the caller sends them (populated or as refs)', async () => {
 		const productId = '5c4f1b3e2d4a1b0012345699';
 		const populated = serialized({
 			name: 'Store',
@@ -152,6 +155,7 @@ describe('WarehousesService.save protected fields', () => {
 					price: 10,
 					initialPrice: 12,
 					count: 3,
+					soldCount: 1,
 					product: { _id: productId, title: [], images: [] },
 				},
 			],
@@ -159,11 +163,63 @@ describe('WarehousesService.save protected fields', () => {
 
 		await service.save(populated, storeToken);
 
-		const written = sentToUpdate().products;
-		expect(written).toHaveLength(1);
-		expect(written[0].product).toBe(productId);
-		expect(written[0].count).toBe(3);
-		// the caller's entity keeps its populated product
+		const updateObject = sentToUpdate();
+		expect(Object.keys(updateObject).sort()).toEqual([
+			'_id',
+			'barcodeData',
+			'name',
+		]);
+		expect(updateObject.products).toBeUndefined();
+		// the caller's entity is not changed
+		expect(populated.products).toHaveLength(1);
 		expect(typeof populated.products[0].product).toBe('object');
+	});
+
+	it('never writes an empty products list (it would drop every product)', async () => {
+		await service.save(
+			serialized({ name: 'Store', products: [] }),
+			storeToken
+		);
+
+		expect(sentToUpdate().products).toBeUndefined();
+	});
+
+	it('never writes a dotted path into the products (such as `products.0.count`)', async () => {
+		await service.save(
+			serialized({
+				name: 'Store',
+				'products.0.count': 99,
+				'products.0.soldCount': 0,
+				'products.$[].count': 99,
+			}),
+			storeToken
+		);
+
+		expect(Object.keys(sentToUpdate()).sort()).toEqual([
+			'_id',
+			'barcodeData',
+			'name',
+		]);
+	});
+
+	it('_save (in-process callers) never writes the products either', async () => {
+		await service._save(
+			new Warehouse({
+				_id: warehouseId,
+				barcodeData: 'code',
+				name: 'Store',
+				products: [
+					{
+						_id: '5c4f1b3e2d4a1b00123456aa',
+						price: 10,
+						initialPrice: 12,
+						count: 3,
+						product: '5c4f1b3e2d4a1b0012345699',
+					},
+				],
+			} as any)
+		);
+
+		expect(sentToUpdate().products).toBeUndefined();
 	});
 });
