@@ -8,6 +8,7 @@ import Logger from 'bunyan';
 import { IPromotionCreateObject } from '@modules/server.common/interfaces/IPromotion';
 import { first } from 'rxjs/operators';
 import _ = require('lodash');
+import { assertValidPromotionInput } from './promotionValidation';
 
 @injectable()
 @routerName('promotion')
@@ -22,6 +23,8 @@ export class PromotionService extends DBService<Promotion> implements IService {
 		let data: any;
 
 		try {
+			assertValidPromotionInput(promotion);
+
 			data = await this.create(promotion);
 
 			return {
@@ -66,11 +69,13 @@ export class PromotionService extends DBService<Promotion> implements IService {
 		});
 	}
 
-	async throwIfNotExists(promotionId: string) {
+	async throwIfNotExists(promotionId: string): Promise<Promotion> {
 		const promotion = await this.get(promotionId).pipe(first()).toPromise();
 
 		if (!promotion || promotion.isDeleted) {
 			throw Error(`Promotion with id '${promotionId}' does not exist!`);
 		}
+
+		return promotion;
 	}
 }
