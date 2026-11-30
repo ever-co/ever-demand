@@ -1,7 +1,43 @@
 import 'reflect-metadata';
 import { ForbiddenException } from '@nestjs/common';
+import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseStatus';
 import { GraphQLAccessGuard } from '../../../graphql/access/graphql-access.guard';
 import { TenantContext, TenantCtx } from '../../../tenant/tenant-context';
+
+// The order resolver runs on the real OrdersService; keep its heavy service
+// graph (mongoose models, env, router wiring) out of this unit test.
+jest.mock('@pyro/io', () => ({
+	asyncListener: () => () => undefined,
+	observableListener: () => () => undefined,
+	routerName: () => () => undefined,
+}));
+jest.mock('@pyro/db-server', () => ({
+	DBService: class {},
+	ExistenceEventType: { Updated: 'updated' },
+}));
+jest.mock('../../../env', () => ({
+	env: { STRIPE_SECRET_KEY: 'test-stripe-key' },
+}));
+jest.mock('../../../helpers/Log', () => ({
+	createEverLogger: () => ({ info: jest.fn(), error: jest.fn() }),
+}));
+jest.mock('../../../services/warehouses', () => ({
+	WarehousesService: class {},
+	WarehousesProductsService: class {},
+}));
+jest.mock('../../../services/users', () => ({ UsersService: class {} }));
+jest.mock('../../../services/carriers/CarriersService', () => ({
+	__esModule: true,
+	default: class {},
+}));
+jest.mock('../../../services/products', () => ({ ProductsService: class {} }));
+jest.mock('stripe', () => ({
+	__esModule: true,
+	default: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { OrdersService } from '../../../services/orders/OrdersService';
+import { OrderResolver } from '../../../graphql/orders/order.resolver';
 
 const TENANT = '0000000000000000000000aa';
 const STORE_A = '00000000000000000000000a';
@@ -95,4 +131,112 @@ describe("a store login and another store's products over GraphQL (T-2963)", () 
 			}),
 		).toThrow(ForbiddenException);
 	});
+});
+
+/**
+ * updateOrderWarehouseStatus names the order, not its store: the guard lets
+ * the store roles in, and OrdersService compares the store of the order with
+ * the login (T-2967).
+ */
+describe("a store login and another store's orders over GraphQL (T-2967)", () => {
+	const ORDER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
+	const args = { orderId: ORDER_ID, status: 'PackagingFinished' };
+	let stored: Record<string, any>;
+	let findOneAndUpdate: jest.Mock;
+	let resolver: OrderResolver;
+
+	beforeEach(() => {
+		// an order of store B
+		stored = {
+			_id: ORDER_ID,
+			warehouse: STORE_B,
+			isCancelled: false,
+			isPaid: false,
+			warehouseStatus: OrderWarehouseStatus.PackagingStarted,
+		};
+
+		findOneAndUpdate = jest.fn((_filter: any, updateObj: any) => ({
+			lean: () => ({
+				exec: async () => {
+					Object.assign(stored, updateObj);
+					return { ...stored };
+				},
+			}),
+		}));
+
+		const service = new OrdersService(
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+		);
+		const read = async () => ({
+			id: ORDER_ID,
+			...stored,
+			warehouseId: stored.warehouse,
+		});
+
+		Object.assign(service as any, {
+			_throwIfNotExists: jest.fn(async () => undefined),
+			_get: jest.fn(read),
+			getCurrent: jest.fn(read),
+			Model: { findOneAndUpdate },
+			existence: { next: jest.fn() },
+		});
+
+		resolver = new OrderResolver(
+			service,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+		);
+	});
+
+	/** The guard, then the resolver, in the login's context, as Nest runs them. */
+	function updateOrderWarehouseStatus(ctx: TenantCtx) {
+		return TenantContext.run(ctx, async () => {
+			expect(
+				new GraphQLAccessGuard().canActivate(
+					mutation('updateOrderWarehouseStatus', args),
+				),
+			).toBe(true);
+
+			return resolver.updateOrderWarehouseStatus(undefined, args);
+		});
+	}
+
+	it("refuses store A's login on store B's order, which keeps its status", async () => {
+		await expect(updateOrderWarehouseStatus(storeA)).rejects.toThrow(
+			/^Not allowed: order .* belongs to another store$/,
+		);
+
+		expect(findOneAndUpdate).not.toHaveBeenCalled();
+		expect(stored.warehouseStatus).toBe(
+			OrderWarehouseStatus.PackagingStarted,
+		);
+	});
+
+	it.each([
+		[
+			'store B, its own order',
+			{ tenantId: TENANT, actor: { id: STORE_B, role: 'warehouse' } },
+		],
+		['an admin', staffAdmin],
+	] as [string, TenantCtx][])(
+		'lets %s change the status',
+		async (_who, ctx) => {
+			const order = await updateOrderWarehouseStatus(ctx);
+
+			expect(order.warehouseStatus).toBe(
+				OrderWarehouseStatus.PackagingFinished,
+			);
+			expect(stored.warehouseStatus).toBe(
+				OrderWarehouseStatus.PackagingFinished,
+			);
+		},
+	);
 });

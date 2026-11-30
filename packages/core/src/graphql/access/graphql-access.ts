@@ -177,6 +177,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getDashboardCompletedOrders: admin,
 	getDashboardCompletedOrdersToday: admin,
 	updateOrderCarrierStatus: carrier,
+	// no store argument: OrdersService refuses a store login on another
+	// store's order
 	updateOrderWarehouseStatus: store,
 
 	// products and categories
