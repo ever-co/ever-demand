@@ -29,6 +29,8 @@ describe("a store login and another store's orders", () => {
 	/** OrderWarehouseStatus.PackagingStarted / PackagingFinished */
 	const PACKAGING_STARTED = 5;
 	const PACKAGING_FINISHED = 6;
+	/** OrderCarrierStatus.DeliveryCompleted */
+	const DELIVERY_COMPLETED = 5;
 
 	let mongo: MongoClient;
 	let shop: PyroClient;
@@ -168,6 +170,8 @@ describe("a store login and another store's orders", () => {
 			const socket: [string, unknown[]][] = [
 				['paid', [orderB]],
 				['updateWarehouseStatus', [orderB, PACKAGING_FINISHED]],
+				// DeliveryCompleted marks the order paid too
+				['updateCarrierStatus', [orderB, DELIVERY_COMPLETED]],
 				[
 					'addProducts',
 					[orderB, [{ productId: firstB, count: 1 }], B.warehouseId],
@@ -204,6 +208,7 @@ describe("a store login and another store's orders", () => {
 			expect(results).toEqual([
 				['order.paid', notOwnOrder],
 				['order.updateWarehouseStatus', notOwnOrder],
+				['order.updateCarrierStatus', notOwnOrder],
 				['order.addProducts', 'Not allowed: order.addProducts'],
 				[
 					'order.decreaseOrderProducts',

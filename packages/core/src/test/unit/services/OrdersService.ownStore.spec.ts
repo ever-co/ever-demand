@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseStatus';
 import { TenantContext, TenantCtx } from '../../../tenant/tenant-context';
 
@@ -40,6 +41,7 @@ const TENANT = '0000000000000000000000aa';
 const STORE_A = '00000000000000000000000a';
 const STORE_B = '00000000000000000000000b';
 const ORDER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
+const CARRIER = '00000000000000000000000c';
 
 const storeA: TenantCtx = {
 	tenantId: TENANT,
@@ -202,6 +204,60 @@ describe("OrdersService: a store login and another store's orders", () => {
 			);
 			expect(stored.warehouseStatus).toBe(
 				OrderWarehouseStatus.PackagingFinished,
+			);
+		});
+	});
+
+	/**
+	 * The socket listener order.updateCarrierStatus is open to store logins
+	 * too, and DeliveryCompleted marks the order paid.
+	 */
+	describe('updateCarrierStatus', () => {
+		beforeEach(() => {
+			stored.carrier = CARRIER;
+			stored.carrierStatus = OrderCarrierStatus.NoCarrier;
+		});
+
+		it("refuses store A's login on store B's order and writes nothing", async () => {
+			await expect(
+				as(storeA, () =>
+					service.updateCarrierStatus(
+						ORDER_ID,
+						OrderCarrierStatus.DeliveryCompleted,
+					),
+				),
+			).rejects.toThrow(
+				/^Not allowed: order .* belongs to another store$/,
+			);
+
+			unchanged();
+			expect(stored.carrierStatus).toBe(OrderCarrierStatus.NoCarrier);
+		});
+
+		it.each([
+			['store B, its own order', storeB],
+			['an admin', staffAdmin],
+			[
+				'a carrier',
+				{
+					tenantId: TENANT,
+					actor: { id: CARRIER, role: 'carrier' },
+				} as TenantCtx,
+			],
+			['the server itself (no login)', server],
+		])('changes the carrier status for %s', async (_who, ctx) => {
+			const order = await as(ctx, () =>
+				service.updateCarrierStatus(
+					ORDER_ID,
+					OrderCarrierStatus.CarrierSelectedOrder,
+				),
+			);
+
+			expect(order.carrierStatus).toBe(
+				OrderCarrierStatus.CarrierSelectedOrder,
+			);
+			expect(stored.carrierStatus).toBe(
+				OrderCarrierStatus.CarrierSelectedOrder,
 			);
 		});
 	});

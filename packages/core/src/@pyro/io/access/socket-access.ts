@@ -118,6 +118,8 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'order.removeProducts': 'public',
 	'order.addProductComment': 'public',
 	'order.cancel': 'public',
+	// no store argument: OrdersService refuses a store login on another
+	// store's order (DeliveryCompleted also marks the order paid)
 	'order.updateCarrierStatus': staffApps,
 	// no store argument: OrdersService refuses a store login on another
 	// store's order

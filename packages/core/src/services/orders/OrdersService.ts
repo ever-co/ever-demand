@@ -229,6 +229,9 @@ export class OrdersService extends DBService<Order>
 		// Not every status can follow any other: e.g. an order in status 3 cannot move back to status 2
 		const currentOrder = await this._get(orderId);
 
+		// a store login reaches this listener too (socket order.updateCarrierStatus)
+		assertOwnStoreOrder(currentOrder);
+
 		if (currentOrder.isCancelled) {
 			throw orderIsCancelledError(orderId);
 		}
