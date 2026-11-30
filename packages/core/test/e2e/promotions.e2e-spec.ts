@@ -191,4 +191,74 @@ describe('promotions: server-side checks of price and active dates', () => {
 			);
 		});
 	});
+
+	/**
+	 * A date written in the query itself (a literal, not a variable) is
+	 * stored like the same date sent as a variable, and a value that is no
+	 * date is refused and leaves the stored dates alone: it must never turn
+	 * into `null`, which an update reads as "clear this date".
+	 */
+	describe('updatePromotion with a date written inline', () => {
+		const inlineUpdate = (id: string, fields: string) =>
+			gql(
+				`mutation { updatePromotion(id: ${JSON.stringify(id)}, updateInput: { ${fields} }) { _id } }`,
+			);
+
+		it('stores an inline date string', async () => {
+			const id = await created({ activeFrom: FROM, activeTo: TO });
+			const res = await inlineUpdate(
+				id,
+				'activeTo: "2026-12-31T00:00:00.000Z"',
+			);
+
+			expect(res.errors).toBeUndefined();
+
+			const promotion = await stored(id);
+			expect(promotion?.activeFrom.toISOString()).toBe(FROM);
+			expect(promotion?.activeTo?.toISOString()).toBe(
+				'2026-12-31T00:00:00.000Z',
+			);
+		});
+
+		it('stores an inline epoch number in milliseconds', async () => {
+			const id = await created({ activeFrom: FROM, activeTo: TO });
+			const res = await inlineUpdate(
+				id,
+				`activeTo: ${Date.parse('2026-12-30T00:00:00.000Z')}`,
+			);
+
+			expect(res.errors).toBeUndefined();
+			expect((await stored(id))?.activeTo?.toISOString()).toBe(
+				'2026-12-30T00:00:00.000Z',
+			);
+		});
+
+		it.each([
+			['a string that is no date', 'activeTo: "garbage"'],
+			['a boolean', 'activeTo: true'],
+		])('refuses %s and keeps the stored dates', async (_name, fields) => {
+			const id = await created({ activeFrom: FROM, activeTo: TO });
+			const res = await inlineUpdate(id, fields);
+
+			// refused by the schema or by the promotion checks
+			expect(res.errors?.[0]?.message).toMatch(
+				/Date cannot represent|Invalid activeTo/,
+			);
+
+			const promotion = await stored(id);
+			expect(promotion?.activeFrom.toISOString()).toBe(FROM);
+			expect(promotion?.activeTo?.toISOString()).toBe(TO);
+		});
+
+		it('still clears the end on an inline null', async () => {
+			const id = await created({ activeFrom: FROM, activeTo: TO });
+			const res = await inlineUpdate(id, 'activeTo: null');
+
+			expect(res.errors).toBeUndefined();
+
+			const promotion = await stored(id);
+			expect(promotion?.activeFrom.toISOString()).toBe(FROM);
+			expect(promotion?.activeTo ?? null).toBeNull();
+		});
+	});
 });
