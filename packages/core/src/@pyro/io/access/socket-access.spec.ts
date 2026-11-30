@@ -222,6 +222,116 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 	});
 });
 
+describe("store order writes: a store's own orders only (T-2967)", () => {
+	const t = '0000000000000000000000aa';
+	const storeA = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+	const carrier = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'carrier' as const },
+	};
+
+	/** order listeners that take the store of the order as an argument */
+	const withStore = ['order.addProducts', 'order.decreaseOrderProducts'];
+	const products = [{ productId: 'p1', count: 1 }];
+
+	it("lets a store login change its own store's orders, never another store's", () => {
+		for (const key of withStore) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([
+				key,
+				isAllowed(access, storeA, ['o1', products, 'storeA']),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(access, storeA, ['o1', products, 'storeB']),
+			]).toEqual([key, false]);
+			// no store id, or one that is not a plain id
+			expect([key, isAllowed(access, storeA, ['o1', products])]).toEqual([
+				key,
+				false,
+			]);
+			expect([
+				key,
+				isAllowed(access, storeA, ['o1', products, ['storeA']]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('lets admins (any tenant role) change the orders of every store of their tenant', () => {
+		for (const key of withStore) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], staff, [
+					'o1',
+					products,
+					'storeB',
+				]),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], carrier, [
+					'o1',
+					products,
+					'storeA',
+				]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('reads the store id from the third argument, the warehouseId of each listener', () => {
+		const source = fs.readFileSync(
+			path.join(
+				__dirname,
+				'..',
+				'..',
+				'..',
+				'services',
+				'orders',
+				'OrdersService.ts',
+			),
+			'utf8',
+		);
+
+		for (const key of withStore) {
+			const method = key.split('.')[1];
+			const params = new RegExp(
+				`@asyncListener\\(\\)\\s*async\\s+${method}\\s*\\(([^)]*)\\)`,
+			).exec(source)?.[1];
+			const names = (params ?? '')
+				.replace(/\/\/[^\n]*/g, '')
+				.split(',')
+				.map((param) => /^\s*(\w+)/.exec(param)?.[1]);
+
+			expect([key, names[2]]).toEqual([key, 'warehouseId']);
+		}
+	});
+
+	it('leaves paid and updateWarehouseStatus to the store roles: OrdersService checks the store of the order', () => {
+		for (const key of ['order.paid', 'order.updateWarehouseStatus']) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], storeA, ['o1']),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], carrier, ['o1']),
+			]).toEqual([key, false]);
+		}
+	});
+});
+
 describe('invite.create', () => {
 	const tenantCtx = { tenantId: '0000000000000000000000aa' };
 	const adminCtx = {

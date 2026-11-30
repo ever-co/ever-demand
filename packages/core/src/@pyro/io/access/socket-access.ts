@@ -30,6 +30,15 @@ const ownStore = {
 	roles: ['admin', 'warehouse'] as any,
 	ownRecord: { roles: ['warehouse'] as any, arg: 0 },
 };
+/**
+ * a store login on its own store's orders only: the third argument
+ * (`warehouseId`) must be its id, and the listener ties the order to that
+ * store (assertOrderStore); admins on every store of the tenant
+ */
+const ownStoreOrder = {
+	roles: ['admin', 'warehouse'] as any,
+	ownRecord: { roles: ['warehouse'] as any, arg: 2 },
+};
 /** creates logins (members): owners / admins of the tenant, and stores for their carriers */
 const storeManager = {
 	roles: ['admin', 'warehouse'] as any,
@@ -109,10 +118,14 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'order.removeProducts': 'public',
 	'order.addProductComment': 'public',
 	'order.cancel': 'public',
+	// no store argument: OrdersService refuses a store login on another
+	// store's order (DeliveryCompleted also marks the order paid)
 	'order.updateCarrierStatus': staffApps,
+	// no store argument: OrdersService refuses a store login on another
+	// store's order
 	'order.updateWarehouseStatus': store,
-	'order.addProducts': store,
-	'order.decreaseOrderProducts': store,
+	'order.addProducts': ownStoreOrder,
+	'order.decreaseOrderProducts': ownStoreOrder,
 	'order.paid': store,
 	'order.getStoreOrdersChartTotalOrders': store,
 	'order.getOrdersChartTotalOrders': admin,

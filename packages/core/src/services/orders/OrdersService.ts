@@ -47,6 +47,7 @@ import { Observable } from 'rxjs';
 import Stripe from 'stripe';
 import { createStripeClient } from '../../helpers/stripe';
 import { assertCardPaymentsAvailable } from '../../tenant/card-payments';
+import { TenantContext } from '../../tenant/tenant-context';
 import {
 	assertCarrierStatusTransition,
 	assertOrderCanBeCancelled,
@@ -86,6 +87,22 @@ function assertOrderStore(order: Order, warehouseId: Warehouse['id']): void {
 	if (warehouseId !== order.warehouseId) {
 		throw new Error(
 			`Order ${order.id} belongs to another store, not to the store ${warehouseId}!`
+		);
+	}
+}
+
+/**
+ * A store login changes its own store's orders only: for calls that name the
+ * order but not its store, the order must be one of the store of the login
+ * (TenantContext). Admins, the other roles and the server's own calls (no
+ * login) keep their access.
+ */
+function assertOwnStoreOrder(order: Order): void {
+	const actor = TenantContext.actor();
+
+	if (actor?.role === 'warehouse' && actor.id !== order.warehouseId) {
+		throw new Error(
+			`Not allowed: order ${order.id} belongs to another store`,
 		);
 	}
 }
@@ -212,6 +229,9 @@ export class OrdersService extends DBService<Order>
 		// Not every status can follow any other: e.g. an order in status 3 cannot move back to status 2
 		const currentOrder = await this._get(orderId);
 
+		// a store login reaches this listener too (socket order.updateCarrierStatus)
+		assertOwnStoreOrder(currentOrder);
+
 		if (currentOrder.isCancelled) {
 			throw orderIsCancelledError(orderId);
 		}
@@ -290,6 +310,8 @@ export class OrdersService extends DBService<Order>
 		await this._throwIfNotExists(orderId);
 
 		const currentOrder = await this._get(orderId);
+
+		assertOwnStoreOrder(currentOrder);
 
 		if (currentOrder.isCancelled) {
 			throw orderIsCancelledError(orderId);
@@ -1555,7 +1577,11 @@ export class OrdersService extends DBService<Order>
 	async paid(orderId: Order['id']): Promise<Order> {
 		await this._throwIfNotExists(orderId);
 
-		if ((await this._get(orderId)).isCancelled) {
+		const currentOrder = await this._get(orderId);
+
+		assertOwnStoreOrder(currentOrder);
+
+		if (currentOrder.isCancelled) {
 			throw orderIsCancelledError(orderId);
 		}
 
