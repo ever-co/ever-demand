@@ -556,7 +556,10 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 					userId: customerIds[i],
 					products: [
 						{ productId: first, count: 1 },
-						...removed.map((productId) => ({ productId, count: 1 })),
+						...removed.map((productId) => ({
+							productId,
+							count: 1,
+						})),
 					],
 				})
 			);
@@ -566,7 +569,9 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 	}
 
 	/** A refused order.removeProducts says the order changed under it. */
-	const expectRemoveRefusedAsStale = (result: PromiseSettledResult<unknown>) => {
+	const expectRemoveRefusedAsStale = (
+		result: PromiseSettledResult<unknown>
+	) => {
 		if (result.status === 'rejected') {
 			expect(result.reason.message).toMatch(
 				/is cancelled|was cancelled, handed over or changed while products were removed/
