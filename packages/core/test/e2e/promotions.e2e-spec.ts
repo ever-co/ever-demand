@@ -1,5 +1,12 @@
 import { MongoClient, ObjectId } from 'mongodb';
-import { createProduct, createWarehouse, gql, unique } from './helpers';
+import {
+	ANONYMOUS,
+	createProduct,
+	createWarehouse,
+	gql,
+	gqlData,
+	unique,
+} from './helpers';
 import { DB_NAME, MONGO_URL } from './server';
 
 /**
@@ -260,5 +267,179 @@ describe('promotions: server-side checks of price and active dates', () => {
 			expect(promotion?.activeFrom.toISOString()).toBe(FROM);
 			expect(promotion?.activeTo ?? null).toBeNull();
 		});
+	});
+});
+
+/**
+ * A store login (the merchant app) writes its own store's promotions only.
+ * Store A's login used to create, change, move and remove store B's
+ * promotions: the four mutations checked the role only, never the store, and
+ * `promotions(findInput: { warehouse: B })` is public, so B's ids are known
+ * (T-2968). Admins still write the promotions of every store of their tenant.
+ * The calls go through the GraphQL API with each store's login or the
+ * admin's; the database is the judge.
+ */
+describe("promotions: a store login and another store's promotions", () => {
+	const CREATE = `mutation C($p: PromotionInput) { createPromotion(createInput: $p) { _id } }`;
+	const UPDATE = `mutation U($id: String, $p: PromotionInput) { updatePromotion(id: $id, updateInput: $p) { _id } }`;
+	const REMOVE = `mutation R($id: String!) { removePromotion(id: $id) }`;
+	const REMOVE_BY_IDS = `mutation RM($ids: [String!]!) { removePromotionsByIds(ids: $ids) { n } }`;
+
+	let mongo: MongoClient;
+	let productId: string;
+
+	const promotions = () => mongo.db(DB_NAME).collection('promotions');
+
+	/** A new store and its login token. */
+	async function store() {
+		const warehouse = await createWarehouse();
+		const { warehouseLogin } = await gqlData<{
+			warehouseLogin: { token: string };
+		}>(
+			`mutation Login($username: String!) {
+				warehouseLogin(username: $username, password: "store-password") { token }
+			}`,
+			{ username: warehouse.username },
+			ANONYMOUS,
+		);
+
+		return { id: warehouse.id, token: warehouseLogin.token };
+	}
+
+	function input(warehouseId: string, extra: Record<string, unknown> = {}) {
+		return {
+			title: [{ locale: 'en-US', value: `Promo ${unique()}` }],
+			warehouse: { _id: warehouseId },
+			product: productId,
+			active: true,
+			purchasesCount: 0,
+			promoPrice: 9,
+			...extra,
+		};
+	}
+
+	/** A promotion of `warehouseId` created with `token`; returns its id. */
+	async function created(warehouseId: string, token?: string) {
+		const data = await gqlData<{ createPromotion: { _id: string } }>(
+			CREATE,
+			{ p: input(warehouseId) },
+			token,
+		);
+		return data.createPromotion._id;
+	}
+
+	function stored(id: string) {
+		return promotions().findOne({ _id: new ObjectId(id) });
+	}
+
+	beforeAll(async () => {
+		mongo = await MongoClient.connect(MONGO_URL);
+		productId = (await createProduct()).id;
+	});
+
+	afterAll(async () => {
+		await mongo?.close();
+	});
+
+	it("refuses all four writes of store A on store B's promotion, which stays unchanged", async () => {
+		const A = await store();
+		const B = await store();
+		const promotionB = await created(B.id, B.token);
+		const promotionA = await created(A.id, A.token);
+		const before = await stored(promotionB);
+
+		const create = input(B.id);
+		const attempts: [string, string, Record<string, unknown>][] = [
+			['createPromotion', CREATE, { p: create }],
+			[
+				'updatePromotion',
+				UPDATE,
+				{ id: promotionB, p: { promoPrice: 0 } },
+			],
+			[
+				'updatePromotion',
+				UPDATE,
+				{ id: promotionB, p: { warehouse: { _id: A.id } } },
+			],
+			['removePromotion', REMOVE, { id: promotionB }],
+			[
+				'removePromotionsByIds',
+				REMOVE_BY_IDS,
+				{ ids: [promotionA, promotionB] },
+			],
+		];
+
+		for (const [operation, query, variables] of attempts) {
+			const res = await gql(query, variables, A.token);
+			expect(res.errors?.[0]?.message).toBe(`Not allowed: ${operation}`);
+		}
+
+		expect(await stored(promotionB)).toEqual(before);
+		// refused as a whole: store A's own promotion of that call stays too
+		expect((await stored(promotionA))?.isDeleted).toBe(false);
+		expect(
+			await promotions().countDocuments({
+				'title.value': create.title[0].value,
+			}),
+		).toBe(0);
+	});
+
+	it('refuses store A moving its own promotion to store B', async () => {
+		const A = await store();
+		const B = await store();
+		const promotionA = await created(A.id, A.token);
+
+		const res = await gql(
+			UPDATE,
+			{ id: promotionA, p: { promoPrice: 1, warehouse: { _id: B.id } } },
+			A.token,
+		);
+
+		expect(res.errors?.[0]?.message).toBe('Not allowed: updatePromotion');
+		expect(await stored(promotionA)).toEqual(
+			expect.objectContaining({ warehouse: A.id, promoPrice: 9 }),
+		);
+	});
+
+	it('lets store B create, change and remove its own promotions', async () => {
+		const B = await store();
+		const kept = await created(B.id, B.token);
+		const removed = await created(B.id, B.token);
+		const removedByIds = await created(B.id, B.token);
+
+		await gqlData(
+			UPDATE,
+			{ id: kept, p: input(B.id, { promoPrice: 3 }) },
+			B.token,
+		);
+		await gqlData(REMOVE, { id: removed }, B.token);
+		await gqlData(REMOVE_BY_IDS, { ids: [removedByIds] }, B.token);
+
+		expect(await stored(kept)).toEqual(
+			expect.objectContaining({ warehouse: B.id, promoPrice: 3 }),
+		);
+		expect(await stored(removed)).toBeNull();
+		expect((await stored(removedByIds))?.isDeleted).toBe(true);
+	});
+
+	it("lets an admin create, change, move and remove store B's promotions", async () => {
+		const A = await store();
+		const B = await store();
+		const moved = await created(B.id);
+		const removed = await created(B.id, B.token);
+		const removedByIds = await created(B.id, B.token);
+
+		await gqlData(UPDATE, {
+			id: moved,
+			p: { promoPrice: 2, warehouse: { _id: A.id } },
+		});
+		await gqlData(REMOVE, { id: removed });
+		await gqlData(REMOVE_BY_IDS, { ids: [removedByIds] });
+
+		expect(await stored(moved)).toEqual(
+			expect.objectContaining({ warehouse: A.id, promoPrice: 2 }),
+		);
+		expect(await stored(removed)).toBeNull();
+		expect((await stored(removedByIds))?.isDeleted).toBe(true);
 	});
 });
