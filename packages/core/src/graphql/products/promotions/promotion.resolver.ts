@@ -16,8 +16,18 @@ export class PromotionResolver {
 	async createPromotion(
 		_,
 		{ createInput }: { createInput: IPromotionCreateObject }
-	) {
-		return this._promotionService.createPromotion(createInput);
+	): Promise<Promotion> {
+		const result = await this._promotionService.createPromotion(createInput);
+
+		// The service answers { success, message, data }. The mutation returns a
+		// Promotion, so a refused input has to reach the client as an error (it
+		// used to come back as a Promotion with every field null, which the
+		// merchant app showed as a success), and a created one as itself.
+		if (!result.success) {
+			throw new Error(result.message);
+		}
+
+		return result.data;
 	}
 
 	@Mutation()
@@ -43,7 +53,6 @@ export class PromotionResolver {
 		_,
 		{ id, updateInput }: { id; updateInput }
 	): Promise<Promotion> {
-		await this._promotionService.throwIfNotExists(id);
-		return this._promotionService.update(id, updateInput);
+		return this._promotionService.updatePromotion(id, updateInput);
 	}
 }
