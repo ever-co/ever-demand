@@ -1439,9 +1439,31 @@ export class OrdersService extends DBService<Order>
 			decreases.set(productId, { orderProduct, count: decrease });
 		}
 
-		for (const [productId, { orderProduct, count }] of decreases) {
+		for (const { orderProduct, count } of decreases.values()) {
 			orderProduct.count -= count;
+		}
 
+		// One conditional write of the lines read above, as in addProducts: a
+		// cancel, a hand-over or another change of the lines (a concurrent
+		// addMore) since the read makes it match nothing, instead of being
+		// overwritten. The stock goes back only once the order holds the
+		// lower counts, so a refused call leaves the stock unchanged.
+		const updatedOrder = await this._updateIfMatches(
+			orderId,
+			{
+				...productsCanChangeOrderFilter,
+				_updatedAt: order._updatedAt ?? null,
+			},
+			{ products: order.products }
+		);
+
+		if (updatedOrder == null) {
+			throw new Error(
+				`Order ${orderId} was cancelled, handed over or changed while product counts were lowered, so they were not lowered!`
+			);
+		}
+
+		for (const [productId, { count }] of decreases) {
 			await this.warehousesProductsService.decreaseSoldCount(
 				order.warehouseId,
 				productId,
@@ -1455,9 +1477,7 @@ export class OrdersService extends DBService<Order>
 			);
 		}
 
-		return this.update(orderId, {
-			products: order.products,
-		});
+		return updatedOrder;
 	}
 
 	@asyncListener()
@@ -1480,7 +1500,28 @@ export class OrdersService extends DBService<Order>
 			productsIds.includes(p.product.id)
 		);
 
-		// revert order sold count
+		// One conditional write of the lines read above, as in addProducts: a
+		// cancel (which restocks every line itself), a hand-over or another
+		// change of the lines (a concurrent addMore) since the read makes it
+		// match nothing, instead of being overwritten.
+		const updatedOrder = await this._updateIfMatches(
+			orderId,
+			{
+				...productsCanChangeOrderFilter,
+				_updatedAt: order._updatedAt ?? null,
+			},
+			{ products: newProducts }
+		);
+
+		if (updatedOrder == null) {
+			throw new Error(
+				`Order ${orderId} was cancelled, handed over or changed while products were removed, so they were not removed!`
+			);
+		}
+
+		// The removed lines go back into stock (and their sold counts down)
+		// only once the order no longer holds them, so a refused call leaves
+		// the stock unchanged
 		await Promise.all(removedProducts.map(async (orderProduct) => {
 			const productId = orderProduct.product.id;
 
@@ -1497,9 +1538,7 @@ export class OrdersService extends DBService<Order>
 			);
 		}));
 
-		return this.update(orderId, {
-			products: newProducts,
-		});
+		return updatedOrder;
 	}
 
 	@asyncListener()
@@ -1513,17 +1552,22 @@ export class OrdersService extends DBService<Order>
 		const order = await this._get(orderId);
 		// Throws a clear error for an unknown line or a bad comment, instead of
 		// a TypeError on `undefined`
-		const orderProduct = findOrderProductForComment(
-			order,
-			productId,
-			comment
+		findOrderProductForComment(order, productId, comment);
+
+		// Writes only the comment of that line (a positional update), never
+		// the lines read above: a line a concurrent addMore or comment wrote
+		// meanwhile stays. It matches nothing when the line was removed since.
+		const updatedOrder = await this._updateIfMatches(
+			orderId,
+			{ 'products._id': productId },
+			{ $set: { 'products.$.comment': comment } }
 		);
 
-		orderProduct.comment = comment;
-
-		await this.update(orderId, {
-			products: order.products,
-		});
+		if (updatedOrder == null) {
+			throw new Error(
+				`Order ${orderId} has no product line with the id ${productId}!`
+			);
+		}
 
 		return this.get(orderId, {
 			populateWarehouse: true,
