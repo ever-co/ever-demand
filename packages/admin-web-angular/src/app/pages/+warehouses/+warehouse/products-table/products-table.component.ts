@@ -7,14 +7,13 @@ import {
 	ViewChild,
 	ChangeDetectionStrategy,
 } from '@angular/core';
-import { Subject, Subscription } from 'rxjs';
+import { firstValueFrom, Subject, Subscription } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import WarehouseProduct from '@modules/server.common/entities/WarehouseProduct';
 import { WarehouseProductsRouter } from '@modules/client.common.angular2/routers/warehouse-products-router.service';
 import { ProductLocalesService } from '@modules/client.common.angular2/locale/product-locales.service';
 import { ILocaleMember } from '@modules/server.common/interfaces/ILocale';
 import Warehouse from '@modules/server.common/entities/Warehouse';
-import { WarehouseRouter } from '@modules/client.common.angular2/routers/warehouse-router.service';
 import { Router } from '@angular/router';
 import { NotifyService } from '../../../../@core/services/notify/notify.service';
 import { ConfirmationModalComponent } from '../../../../@shared/confirmation-modal/confirmation-modal.component';
@@ -23,7 +22,7 @@ import {
 	WarehouseProductViewModel,
 	WarehouseProductsComponent,
 } from '@app/@shared/warehouse-product/forms/warehouse-products-table';
-import { Store } from '@app/@core/data/store.service';
+import { WarehousesService } from '@app/@core/data/warehouses.service';
 
 @Component({
 	standalone: false,
@@ -50,11 +49,10 @@ export class ProductsTableComponent implements OnDestroy {
 	constructor(
 		private readonly _warehouseProductsRouter: WarehouseProductsRouter,
 		private readonly _productLocalesService: ProductLocalesService,
-		private readonly warehouseRouter: WarehouseRouter,
 		private readonly _router: Router,
 		private readonly _notifyService: NotifyService,
 		private readonly modalService: NgbModal,
-		private readonly store: Store,
+		private readonly _warehousesService: WarehousesService,
 	) {}
 
 	editProduct(ev) {
@@ -100,19 +98,27 @@ export class ProductsTableComponent implements OnDestroy {
 			});
 	}
 
-	removeProducts(warehouseProducts: WarehouseProductViewModel[]) {
+	async removeProducts(warehouseProducts: WarehouseProductViewModel[]) {
 		if (this.warehouse) {
 			this.loading = true;
-			this.warehouse.products = this.warehouse.products.filter(
-				(p: WarehouseProduct) =>
-					!warehouseProducts
-						.map((product) => product.id)
-						.includes(p.productId),
-			);
-			this.warehouseRouter.save(this.warehouse, this.store.token);
-			this.loading = false;
-			const message = 'Selected products are deleted!';
-			this._notifyService.success(message);
+			try {
+				// One server write that takes out only these products: saving
+				// the store copy would write back the stock and sold counts
+				// it read, undoing orders placed since.
+				await firstValueFrom(
+					this._warehousesService.removeProductsById(
+						this.warehouse.id,
+						warehouseProducts.map((product) => product.id),
+					),
+				);
+				const message = 'Selected products are deleted!';
+				this._notifyService.success(message);
+			} catch (error) {
+				const message = `Can't remove products`;
+				this._notifyService.error(message);
+			} finally {
+				this.loading = false;
+			}
 		} else {
 			const message = `Can't remove products`;
 			this.loading = false;

@@ -329,27 +329,28 @@ export class WarehousesService extends DBService<Warehouse>
 	 * callers that loaded the store themselves (not a socket listener); the
 	 * `save` listener checks the caller's token and then calls this.
 	 *
+	 * Never writes the products (nor a dotted path into them, such as
+	 * `products.0.count`): the caller's copy may be older than the last order
+	 * (stock and sold counts) or miss a product added since. The products
+	 * change only through the warehouse-products listeners (add, remove,
+	 * saveUpdated, ...), each with one write MongoDB checks.
+	 *
 	 * @param {Warehouse} warehouse
-	 * @returns {Promise<Warehouse>}
+	 * @returns {Promise<Warehouse>} the store as stored after the write
 	 * @memberof WarehousesService
 	 */
 	async _save(warehouse: Warehouse): Promise<Warehouse> {
 		await this.throwIfNotExists(warehouse.id);
 
-		warehouse = _.clone(warehouse);
+		const update: Record<string, unknown> = stripProtectedFields(warehouse);
 
-		// Products are stored as refs (ids): write the id of a populated
-		// product, as the original code did (Mongoose refuses the object).
-		// (a save without products must not write an empty list)
-		if (Array.isArray(warehouse.products)) {
-			warehouse.products = warehouse.products.map((warehouseProduct) => {
-				const stored = _.clone(warehouseProduct);
-				stored.product = warehouseProduct.productId as any;
-				return stored;
-			});
+		for (const key of Object.keys(update)) {
+			if (key.split('.')[0] === 'products') {
+				delete update[key];
+			}
 		}
 
-		return this.update(warehouse.id, stripProtectedFields(warehouse));
+		return this.update(warehouse.id, update as Partial<Warehouse>);
 	}
 
 	/**

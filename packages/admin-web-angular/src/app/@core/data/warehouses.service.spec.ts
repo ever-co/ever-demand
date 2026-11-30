@@ -89,4 +89,19 @@ describe('WarehousesService (GraphQL)', () => {
 		op.flush({ data: { removeWarehousesByIds: null } });
 		await expect(result).resolves.toBeTruthy();
 	});
+
+	it('removeProductsById() sends the store id and the product ids of removeWarehouseProducts', async () => {
+		const result = firstValueFrom(
+			service.removeProductsById('w1', ['p1', 'p2']),
+		);
+		const op = await expectOperation(controller, 'RemoveProductsByIds');
+		expect(op.operation.variables).toEqual({
+			warehouseId: 'w1',
+			productsIds: ['p1', 'p2'],
+		});
+		op.flush({ data: { removeWarehouseProducts: true } });
+		await expect(result).resolves.toMatchObject({
+			data: { removeWarehouseProducts: true },
+		});
+	});
 });

@@ -157,11 +157,15 @@ export class WarehousesProductsService
 	}
 
 	/**
-	 * Remove products from warehouse
+	 * Remove products from warehouse: one `$pull` of the products
+	 * `productsIds` (product ids) from the store, which MongoDB applies to
+	 * the stored list. The stock and sold counts of the other products
+	 * (orders) and products added at the same time are kept. Sends the
+	 * store's update event.
 	 *
 	 * @param {string} warehouseId
 	 * @param {string[]} productsIds
-	 * @returns {Promise<WarehouseProduct[]>}
+	 * @returns {Promise<WarehouseProduct[]>} the products of the store
 	 * @memberof WarehousesProductsService
 	 */
 	@asyncListener()
@@ -171,26 +175,42 @@ export class WarehousesProductsService
 	): Promise<WarehouseProduct[]> {
 		this.log.info('Removing products ' + productsIds);
 
-		const warehouse = await this.warehousesService
-			.get(warehouseId, true)
-			.pipe(first())
-			.toPromise();
-
-		if (warehouse == null) {
-			throw new Error(`There is no warehouse with the id ${warehouse}!`);
+		if (!mongoose.isObjectIdOrHexString(warehouseId)) {
+			throw new Error(
+				`There is no warehouse with the id ${warehouseId}!`
+			);
 		}
 
-		warehouse.products = warehouse.products.filter((p) => {
-			if (!p.product['_id']) {
-				return false;
+		if (!Array.isArray(productsIds)) {
+			throw new Error('The products ids must be a list');
+		}
+
+		// Every id first: a bad id refuses the whole call before any write.
+		const ids = productsIds.map((productId) => {
+			if (!mongoose.isObjectIdOrHexString(productId)) {
+				throw new Error(
+					`There is no product with the id ${productId}!`
+				);
 			}
 
-			const productId = p.product['id'];
-			return !productsIds.includes(productId);
+			return new mongoose.Types.ObjectId(productId);
 		});
-		await this.warehousesService._save(warehouse);
 
-		return warehouse.products;
+		const updatedWarehouse = await this.warehousesService.updateOne(
+			{
+				_id: new mongoose.Types.ObjectId(warehouseId),
+				isDeleted: { $eq: false },
+			},
+			{ $pull: { products: { product: { $in: ids } } } }
+		);
+
+		if (updatedWarehouse == null) {
+			throw new Error(
+				`There is no warehouse with the id ${warehouseId}!`
+			);
+		}
+
+		return this.get(warehouseId).pipe(first()).toPromise();
 	}
 
 	/**
