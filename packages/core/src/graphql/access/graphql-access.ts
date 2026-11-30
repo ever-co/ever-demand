@@ -12,7 +12,8 @@ import type { ActorRole, TenantCtx } from '../../tenant/tenant-context';
  *   customer self-service of the shop apps).
  * - roles: a login token of the tenant with one of these roles; for admins,
  *   optionally only some tenant roles. A platform super-admin counts as an
- *   owner of whatever tenant they act in.
+ *   owner of whatever tenant they act in. Optionally, logins of some roles
+ *   only on their own record (`ownRecord`).
  * - `superAdmin`: platform super-admins only.
  *
  * Which app uses what was read from the apps' GraphQL documents
@@ -27,7 +28,17 @@ export type GraphQLAccess =
 	 * admins of the platform (default) tenant, i.e. of a single-tenant install.
 	 */
 	| 'platformAdmin'
-	| { roles: ActorRole[]; adminRoles?: TenantRole[] };
+	| {
+			roles: ActorRole[];
+			adminRoles?: TenantRole[];
+			/**
+			 * Logins of `roles` may call it for their own record only: the call's
+			 * argument `arg` (a GraphQL argument name, or the position of a
+			 * socket.io listener argument) must be their own id. A store login
+			 * changes its own store's products; admins those of every store.
+			 */
+			ownRecord?: { roles: ActorRole[]; arg: string | number };
+	  };
 
 const admin = { roles: ['admin'] as ActorRole[] };
 const manager = {
@@ -39,6 +50,11 @@ const owner = {
 	adminRoles: ['owner'] as TenantRole[],
 };
 const store = { roles: ['admin', 'warehouse'] as ActorRole[] };
+/** a store login on its own store only (the `warehouseId` argument); admins on every store */
+const ownStore = {
+	...store,
+	ownRecord: { roles: ['warehouse'] as ActorRole[], arg: 'warehouseId' },
+};
 /** creates or removes logins (members) and customers: not staff */
 const storeManager = {
 	roles: ['admin', 'warehouse'] as ActorRole[],
@@ -234,15 +250,21 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getWarehouseProduct: 'public',
 	getProductsWithPagination: 'public',
 	getProductsCount: 'public',
-	addWarehouseProducts: store,
-	removeWarehouseProducts: store,
-	updateWarehouseProduct: store,
+	addWarehouseProducts: ownStore,
+	removeWarehouseProducts: ownStore,
+	updateWarehouseProduct: ownStore,
 };
 
-/** Whether `ctx` may run an operation with `access` (see GRAPHQL_ACCESS). */
+/**
+ * Whether `ctx` may run an operation with `access` (see GRAPHQL_ACCESS).
+ * `args`: the arguments of the call (GraphQL: by name; socket.io: the
+ * listener's arguments in order), read by an `ownRecord` rule. Without them,
+ * such a rule refuses the logins it limits.
+ */
 export function isAllowed(
 	access: GraphQLAccess | undefined,
 	ctx: TenantCtx | undefined,
+	args?: Readonly<Record<string, unknown>> | readonly unknown[],
 ): boolean {
 	if (access === undefined) {
 		return false;
@@ -278,8 +300,23 @@ export function isAllowed(
 		return false;
 	}
 
-	if (actor.role === 'admin' && access.adminRoles && !actor.isSuperAdmin) {
-		return access.adminRoles.includes(actor.tenantRole ?? 'admin');
+	if (
+		actor.role === 'admin' &&
+		access.adminRoles &&
+		!actor.isSuperAdmin &&
+		!access.adminRoles.includes(actor.tenantRole ?? 'admin')
+	) {
+		return false;
+	}
+
+	const own = access.ownRecord;
+
+	if (own?.roles.includes(actor.role)) {
+		// a plain id only: an array or object could print as the actor's id
+		const id = (args as Record<string | number, unknown> | undefined)?.[
+			own.arg
+		];
+		return typeof id === 'string' && id === actor.id;
 	}
 
 	return true;

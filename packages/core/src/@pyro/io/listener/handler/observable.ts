@@ -42,7 +42,7 @@ export class ObservableListenerHandler<T> extends BaseListenerHandler<T>
 
 		this.logCall(callId, args);
 
-		const denied = this.accessError();
+		const denied = this.accessError(args);
 
 		if (denied) {
 			this.log.info(
