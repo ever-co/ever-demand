@@ -424,11 +424,31 @@ export class EditProductTypePopupPage implements OnInit, AfterViewInit {
 			this.warehouseProduct.isProductAvailable = this.isAvailable;
 
 			this.warehouseProductsRouter
-				.saveUpdated(this.warehouseId, this.warehouseProduct)
+				.saveUpdated(this.warehouseId, this._warehouseProductToSave())
 				.then((warehouse) => {
 					this.modalController.dismiss();
 				});
 		});
+	}
+
+	/**
+	 * The warehouse product to save. The stock goes with it only when the
+	 * merchant changed it here: the count read when the popup opened may be
+	 * old by now (orders take items meanwhile), and writing it back would
+	 * undo them. The popup's own object (the products list's) keeps its count.
+	 */
+	private _warehouseProductToSave(): WarehouseProduct {
+		if (this.warehouseProduct.count !== this.lastProductCount) {
+			return this.warehouseProduct;
+		}
+
+		const withoutCount: WarehouseProduct = Object.assign(
+			Object.create(Object.getPrototypeOf(this.warehouseProduct)),
+			this.warehouseProduct,
+		);
+		delete withoutCount.count;
+
+		return withoutCount;
 	}
 
 	private _setImageHolderBackground(imageUrl: string) {
