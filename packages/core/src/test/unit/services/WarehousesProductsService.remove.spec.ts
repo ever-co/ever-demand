@@ -4,7 +4,7 @@ import { Types } from 'mongoose';
 
 // How remove() writes: the warehouse service (and its mongoose model) is a
 // stub that records the writes. The e2e suite runs the same calls against
-// MongoDB (test/e2e/store-products-remove.e2e-spec.ts).
+// MongoDB (test/e2e/store-save-products.e2e-spec.ts).
 jest.mock('@pyro/io', () => ({
 	asyncListener: () => () => undefined,
 	observableListener: () => () => undefined,

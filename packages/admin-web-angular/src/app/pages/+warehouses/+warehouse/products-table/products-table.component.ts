@@ -71,13 +71,14 @@ export class ProductsTableComponent implements OnDestroy {
 		modalComponent.confirmEvent
 			.pipe(takeUntil(modalComponent.ngDestroy$))
 			.subscribe((dataEvent) => {
-				this.removeProducts([ev.data]);
+				// removeProducts shows its own errors: it never rejects
+				void this.removeProducts([ev.data]);
 				modalComponent.cancel();
 			});
 	}
 
 	deleteSelectedRows() {
-		this.removeProducts(this.productsTable.selectedProducts);
+		void this.removeProducts(this.productsTable.selectedProducts);
 	}
 
 	localeTranslate(member: ILocaleMember[]) {
@@ -114,7 +115,7 @@ export class ProductsTableComponent implements OnDestroy {
 				const message = 'Selected products are deleted!';
 				this._notifyService.success(message);
 			} catch (error) {
-				const message = `Can't remove products`;
+				const message = `Can't remove products: ${error.message}`;
 				this._notifyService.error(message);
 			} finally {
 				this.loading = false;

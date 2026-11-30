@@ -59,7 +59,9 @@ describe('ProductsTableComponent.removeProducts', () => {
 
 		await component.removeProducts([{ id: 'product-a' }] as any);
 
-		expect(notify.error).toHaveBeenCalled();
+		expect(notify.error).toHaveBeenCalledWith(
+			expect.stringContaining('refused'),
+		);
 		expect(notify.success).not.toHaveBeenCalled();
 		expect(component.loading).toBe(false);
 	});

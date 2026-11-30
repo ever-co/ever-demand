@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { Apollo, gql } from 'apollo-angular';
 import { completeData } from '@app/graphql/complete-data';
+import { resultErrors } from '@app/graphql/result-errors';
 import Warehouse from '@modules/server.common/entities/Warehouse';
 import { map, share } from 'rxjs/operators';
 import { Observable } from 'rxjs';
@@ -223,20 +224,34 @@ export class WarehousesService {
 	}
 
 	removeProductsById(warehouseId: string, productsIds: string[]) {
-		return this._apollo.mutate({
-			mutation: gql`
-				mutation RemoveProductsByIds(
-					$warehouseId: String!
-					$productsIds: [String!]!
-				) {
-					removeWarehouseProducts(
-						warehouseId: $warehouseId
-						productsIds: $productsIds
-					)
-				}
-			`,
-			variables: { warehouseId, productsIds },
-		});
+		return this._apollo
+			.mutate({
+				mutation: gql`
+					mutation RemoveProductsByIds(
+						$warehouseId: String!
+						$productsIds: [String!]!
+					) {
+						removeWarehouseProducts(
+							warehouseId: $warehouseId
+							productsIds: $productsIds
+						)
+					}
+				`,
+				variables: { warehouseId, productsIds },
+			})
+			.pipe(
+				// The app's mutations use errorPolicy 'all': a refused removal
+				// resolves with the errors. Fail instead, so the screens show it.
+				map((result) => {
+					const errors = resultErrors(result);
+
+					if (errors?.length) {
+						throw new Error(errors[0].message);
+					}
+
+					return result;
+				}),
+			);
 	}
 
 	getStoreById(id: string) {
