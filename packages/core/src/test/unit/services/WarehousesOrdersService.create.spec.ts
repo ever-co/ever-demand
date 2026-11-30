@@ -179,6 +179,37 @@ describe('WarehousesOrdersService.create validation', () => {
 			).not.toHaveBeenCalled();
 		});
 
+		it('returns the saved order when a sold count cannot be raised', async () => {
+			// The store removed p2 after the order took its stock: its sold
+			// count write throws, but the order and its stock are saved.
+			const removed = new Error('Cannot find product');
+			const raiseSold =
+				warehousesProductsService.increaseSoldCount.getMockImplementation()!;
+			warehousesProductsService.increaseSoldCount.mockImplementation(
+				async (w, productId, count) => {
+					if (productId === 'p2') {
+						throw removed;
+					}
+					return raiseSold(w, productId, count);
+				}
+			);
+
+			const order = await orderBoth();
+
+			expect(order.id).toBe('o1');
+			expect(ordersService.create).toHaveBeenCalledTimes(1);
+			// the order keeps its stock, and the other line is still counted
+			expect(stock).toEqual({ p1: 3, p2: 1 });
+			expect(
+				warehousesProductsService.increaseCount
+			).not.toHaveBeenCalled();
+			expect(sold).toEqual({ p1: 2, p2: 0 });
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{ warehouseId: 'w1', productId: 'p2', count: 2, err: removed },
+				expect.any(String)
+			);
+		});
+
 		it('creates no order and puts the first line back when the second line is refused', async () => {
 			anotherOrderTakesP2();
 
