@@ -31,7 +31,7 @@ function toTime(value: unknown): number {
 		return new Date(value).getTime();
 	}
 
-	return NaN;
+	return Number.NaN;
 }
 
 /**
