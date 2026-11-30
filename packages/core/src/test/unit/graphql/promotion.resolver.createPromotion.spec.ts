@@ -7,6 +7,17 @@ jest.mock('../../../services/products/PromotionService', () => ({
 }));
 
 import { PromotionResolver } from '../../../graphql/products/promotions/promotion.resolver';
+import { TenantContext } from '../../../tenant/tenant-context';
+
+/** As an admin of the tenant: the store checks are in promotion.resolver.ownStore.spec.ts. */
+const asAdmin = <R>(fn: () => Promise<R>) =>
+	TenantContext.run(
+		{
+			tenantId: '0000000000000000000000aa',
+			actor: { id: 'a1', role: 'admin' },
+		},
+		fn,
+	);
 
 describe('PromotionResolver.createPromotion', () => {
 	const createInput = { title: [], promoPrice: 9 } as any;
@@ -21,7 +32,7 @@ describe('PromotionResolver.createPromotion', () => {
 		} as any);
 
 		await expect(
-			resolver.createPromotion(undefined, { createInput }),
+			asAdmin(() => resolver.createPromotion(undefined, { createInput })),
 		).rejects.toThrow('Invalid promo price');
 	});
 
@@ -36,7 +47,7 @@ describe('PromotionResolver.createPromotion', () => {
 		} as any);
 
 		await expect(
-			resolver.createPromotion(undefined, { createInput }),
+			asAdmin(() => resolver.createPromotion(undefined, { createInput })),
 		).resolves.toBe(promotion);
 	});
 });
