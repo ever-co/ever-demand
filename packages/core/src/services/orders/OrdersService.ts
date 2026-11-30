@@ -54,6 +54,7 @@ import {
 	assertWarehouseStatusTransition,
 	cancellableOrderFilter,
 	notCancelledOrderFilter,
+	productsCanChangeOrderFilter,
 } from './orderStatusTransitions';
 import { orderCompletionFilters } from './orderCompletionFilters';
 import { findOrderProductForComment } from './orderProductComment';
@@ -1246,7 +1247,6 @@ export class OrdersService extends DBService<Order>
 		const oldProductsIds = order.products.map(
 			(p: OrderProduct) => p.product.id
 		);
-		const newProductsIds = products.map((p) => p.productId);
 
 		const addedProducts = products.filter(
 			(p: { [x: string]: string }) =>
@@ -1290,24 +1290,20 @@ export class OrdersService extends DBService<Order>
 		);
 
 		// The stock this call takes: more of the products the order already
-		// holds, then the new lines
+		// holds, then the new lines. A product the order holds on two lines
+		// (the shops' addMore appends one per buy) gets each requested count
+		// on its first line only, so it is taken and charged once.
 		const stockLines: OrderStockLine[] = [];
 
-		for (const product of order.products) {
-			if (newProductsIds.includes(product.product.id)) {
-				const newProduct = products.find(
-					(p: { productId: string }) =>
-						p.productId === product.product.id
-				);
+		for (const { productId, count } of products) {
+			const orderProduct = order.products.find(
+				(p: OrderProduct) => p.product.id === productId
+			);
 
-				if (newProduct) {
-					product.count += newProduct.count;
+			if (orderProduct) {
+				orderProduct.count += count;
 
-					stockLines.push({
-						productId: newProduct.productId,
-						count: newProduct.count,
-					});
-				}
+				stockLines.push({ productId, count });
 			}
 		}
 
@@ -1329,12 +1325,23 @@ export class OrdersService extends DBService<Order>
 			stockLines
 		);
 
-		let updatedOrder: Order;
+		let updatedOrder: Order | null;
 
 		try {
-			updatedOrder = await this.update(orderId, {
-				products: [...order.products, ...newOrderProducts],
-			});
+			// One conditional write of the lines read above: it matches only
+			// an order whose products can still change and that nothing
+			// wrote since the read (every write through Mongoose sets
+			// _updatedAt). A cancel, a hand-over or another change of the
+			// lines (a concurrent addMore) makes it match nothing, instead
+			// of being overwritten.
+			updatedOrder = await this._updateIfMatches(
+				orderId,
+				{
+					...productsCanChangeOrderFilter,
+					_updatedAt: order._updatedAt ?? null,
+				},
+				{ products: [...order.products, ...newOrderProducts] }
+			);
 		} catch (err) {
 			await putOrderStockBack(
 				this.warehousesProductsService,
@@ -1343,6 +1350,18 @@ export class OrdersService extends DBService<Order>
 				stockLines
 			);
 			throw err;
+		}
+
+		if (updatedOrder == null) {
+			await putOrderStockBack(
+				this.warehousesProductsService,
+				this.log,
+				order.warehouseId,
+				stockLines
+			);
+			throw new Error(
+				`Order ${orderId} was cancelled, handed over or changed while products were added, so they were not added!`
+			);
 		}
 
 		await increaseOrderSoldCounts(
