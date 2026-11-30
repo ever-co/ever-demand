@@ -36,10 +36,13 @@ jest.mock('stripe', () => ({
 }));
 
 import { OrdersService } from '../../../services/orders/OrdersService';
+import { productsCanChangeOrderFilter } from '../../../services/orders/orderStatusTransitions';
 
 const ORDER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
 const STORE_ID = 'store-1';
 const OTHER_STORE_ID = 'store-2';
+// when the order was written last, as the read returns it
+const UPDATED_AT = new Date('2026-11-30T10:00:00.000Z');
 
 function orderLine(productId: string, count: number) {
 	return {
@@ -77,6 +80,7 @@ describe('OrdersService order product changes', () => {
 	};
 	let warehousesService: { get: jest.Mock };
 	let update: jest.Mock;
+	let updateIfMatches: jest.Mock;
 	let service: OrdersService;
 
 	// What a read returns: a copy of the stored order at the time of the read
@@ -96,11 +100,13 @@ describe('OrdersService order product changes', () => {
 		expect(stock.increaseSoldCount).not.toHaveBeenCalled();
 		expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
 		expect(update).not.toHaveBeenCalled();
+		expect(updateIfMatches).not.toHaveBeenCalled();
 	};
 
 	beforeEach(() => {
 		stored = {
 			_id: ORDER_ID,
+			_updatedAt: UPDATED_AT,
 			warehouse: STORE_ID,
 			isCancelled: false,
 			carrierStatus: OrderCarrierStatus.NoCarrier,
@@ -138,9 +144,17 @@ describe('OrdersService order product changes', () => {
 			...updateObj,
 		}));
 
+		// the conditional write: the order after it, or null when the order
+		// no longer matched (nothing written)
+		updateIfMatches = jest.fn(async (_id, _conditions, updateObj) => ({
+			...read(),
+			...updateObj,
+		}));
+
 		(service as any)._throwIfNotExists = jest.fn(async () => undefined);
 		(service as any)._get = jest.fn(async () => read());
 		(service as any).update = update;
+		(service as any)._updateIfMatches = updateIfMatches;
 	});
 
 	// Orders whose products were already put back into stock (cancelled)
@@ -400,30 +414,128 @@ describe('OrdersService order product changes', () => {
 				[STORE_ID, 'p3', 4],
 			]);
 			expect(stock.increaseCount).not.toHaveBeenCalled();
-			expect(update).toHaveBeenCalledWith(ORDER_ID, {
-				products: [
-					expect.objectContaining({
-						product: { id: 'p1' },
-						count: 5,
-					}),
-					expect.objectContaining({
-						product: { id: 'p2' },
-						count: 1,
-					}),
-					expect.objectContaining({
-						product: { id: 'p3' },
-						count: 4,
-					}),
-				],
-			});
+			// one conditional write, that matches only an order whose
+			// products can still change and that nothing wrote since the read
+			expect(update).not.toHaveBeenCalled();
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(updateIfMatches).toHaveBeenCalledWith(
+				ORDER_ID,
+				{ ...productsCanChangeOrderFilter, _updatedAt: UPDATED_AT },
+				{
+					products: [
+						expect.objectContaining({
+							product: { id: 'p1' },
+							count: 5,
+						}),
+						expect.objectContaining({
+							product: { id: 'p2' },
+							count: 1,
+						}),
+						expect.objectContaining({
+							product: { id: 'p3' },
+							count: 4,
+						}),
+					],
+				}
+			);
 			expect(order.products).toHaveLength(3);
 			// the sold counts go up only once the order holds the lines
 			expect(
 				Math.max(...stock.decreaseCount.mock.invocationCallOrder)
-			).toBeLessThan(update.mock.invocationCallOrder[0]);
-			expect(update.mock.invocationCallOrder[0]).toBeLessThan(
+			).toBeLessThan(updateIfMatches.mock.invocationCallOrder[0]);
+			expect(updateIfMatches.mock.invocationCallOrder[0]).toBeLessThan(
 				Math.min(...stock.increaseSoldCount.mock.invocationCallOrder)
 			);
+		});
+
+		it('adds more of a product held on two lines to its first line only, and takes its stock once', async () => {
+			// the customer bought p1 twice, so the order holds two p1 lines
+			stored.products = [
+				{ ...orderLine('p1', 1), id: 'line-p1-a' },
+				orderLine('p2', 1),
+				{ ...orderLine('p1', 2), id: 'line-p1-b' },
+			];
+
+			await service.addProducts(
+				ORDER_ID,
+				[{ productId: 'p1', count: 1 }],
+				STORE_ID
+			);
+
+			expect(stock.decreaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 1],
+			]);
+			expect(stock.increaseSoldCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 1],
+			]);
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			// the order holds 1 more p1 (charged once), not 1 more per line
+			expect(updateIfMatches).toHaveBeenCalledWith(
+				ORDER_ID,
+				expect.anything(),
+				{
+					products: [
+						expect.objectContaining({ id: 'line-p1-a', count: 2 }),
+						expect.objectContaining({ id: 'line-p2', count: 1 }),
+						expect.objectContaining({ id: 'line-p1-b', count: 2 }),
+					],
+				}
+			);
+		});
+
+		it('adds every requested count of a product the order holds, also when the request names it twice', async () => {
+			await service.addProducts(
+				ORDER_ID,
+				[
+					{ productId: 'p1', count: 1 },
+					{ productId: 'p1', count: 2 },
+				],
+				STORE_ID
+			);
+
+			expect(stock.decreaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 1],
+				[STORE_ID, 'p1', 2],
+			]);
+			expect(updateIfMatches).toHaveBeenCalledWith(
+				ORDER_ID,
+				expect.anything(),
+				{
+					products: [
+						expect.objectContaining({ id: 'line-p1', count: 6 }),
+						expect.objectContaining({ id: 'line-p2', count: 1 }),
+					],
+				}
+			);
+		});
+
+		it('a save that matches nothing (cancelled, handed over or changed since the read) puts the stock back and throws', async () => {
+			updateIfMatches.mockResolvedValueOnce(null);
+
+			await expect(
+				service.addProducts(
+					ORDER_ID,
+					[
+						{ productId: 'p1', count: 2 },
+						{ productId: 'p3', count: 4 },
+					],
+					STORE_ID
+				)
+			).rejects.toThrow(
+				/was cancelled, handed over or changed while products were added/
+			);
+
+			expect(stock.decreaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 2],
+				[STORE_ID, 'p3', 4],
+			]);
+			expect(stock.increaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 2],
+				[STORE_ID, 'p3', 4],
+			]);
+			expect(stock.increaseSoldCount).not.toHaveBeenCalled();
+			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
 		});
 
 		it('a later line with too little stock puts the earlier lines back and raises no sold count', async () => {
@@ -457,10 +569,13 @@ describe('OrdersService order product changes', () => {
 			expect(stock.increaseSoldCount).not.toHaveBeenCalled();
 			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
 			expect(update).not.toHaveBeenCalled();
+			expect(updateIfMatches).not.toHaveBeenCalled();
 		});
 
 		it('a failed order save puts the stock back', async () => {
-			update.mockRejectedValueOnce(new Error('order write failed'));
+			updateIfMatches.mockRejectedValueOnce(
+				new Error('order write failed')
+			);
 
 			await expect(
 				service.addProducts(

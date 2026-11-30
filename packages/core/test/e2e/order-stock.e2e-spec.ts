@@ -390,4 +390,139 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 			staff.close();
 		}
 	});
+
+	/** The lines of the order in the database, as `<product id> x <count>`. */
+	async function savedLines(orderId: string) {
+		const saved = await mongo
+			.db(DB_NAME)
+			.collection('orders')
+			.findOne({ _id: new ObjectId(orderId) });
+
+		return {
+			isCancelled: saved!.isCancelled,
+			lines: saved!.products.map(
+				(line: any) => `${String(line.product._id)} x ${line.count}`
+			),
+		};
+	}
+
+	it('order.addProducts adds more of a product held on two lines to one line and takes its stock once', async () => {
+		const { warehouseId, first, initial } = await storeWithPlenty();
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			// the customer buys 1 x first, then 2 more x first: two lines
+			const order = await shops[0].call<{ _id: string }>(
+				'warehouse-orders',
+				'create',
+				{
+					warehouseId,
+					userId: customerIds[0],
+					products: [{ productId: first, count: 1 }],
+				}
+			);
+			await shops[0].call(
+				'warehouse-orders',
+				'addMore',
+				warehouseId,
+				customerIds[0],
+				order._id,
+				[{ productId: first, count: 2 }]
+			);
+
+			// the store adds 1 x first on the admin order page
+			await staff.call(
+				'order',
+				'addProducts',
+				order._id,
+				[{ productId: first, count: 1 }],
+				warehouseId
+			);
+
+			// 1 more on the first line, so the order holds 4 and is charged for 4
+			expect(await savedLines(order._id)).toEqual({
+				isCancelled: false,
+				lines: [`${first} x 2`, `${first} x 2`],
+			});
+			await expectOrdersMatchStock(warehouseId, initial);
+			expect(await storeCounts(warehouseId)).toMatchObject({
+				[first]: { count: 96, soldCount: 4 },
+			});
+		} finally {
+			staff.close();
+		}
+	});
+
+	it('order.addProducts racing a cancel leaves the stock and the sold counts as before', async () => {
+		const warehouseId = (await createWarehouse()).id;
+		const held = (await createProduct()).id;
+		await addProductToWarehouse(warehouseId, held, 100, 500);
+
+		// many new lines: the add takes their stock one after the other,
+		// and the cancel lands while it does
+		const extras: string[] = [];
+		for (let i = 0; i < 20; i++) {
+			const productId = (await createProduct()).id;
+			await addProductToWarehouse(warehouseId, productId, 10, 300);
+			extras.push(productId);
+		}
+
+		const initial: Record<string, number> = { [held]: 100 };
+		for (const productId of extras) {
+			initial[productId] = 10;
+		}
+
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			const order = await shops[1].call<{ _id: string }>(
+				'warehouse-orders',
+				'create',
+				{
+					warehouseId,
+					userId: customerIds[1],
+					products: [{ productId: held, count: 1 }],
+				}
+			);
+
+			const adding = staff.call(
+				'order',
+				'addProducts',
+				order._id,
+				[
+					{ productId: held, count: 1 },
+					...extras.map((productId) => ({ productId, count: 1 })),
+				],
+				warehouseId
+			);
+
+			// the add read the order and takes the stock of its first line
+			const deadline = Date.now() + 15_000;
+			while ((await storeCounts(warehouseId))[held].count !== 98) {
+				if (Date.now() > deadline) {
+					throw new Error('order.addProducts took no stock');
+				}
+			}
+
+			const [added, cancelled] = await Promise.allSettled([
+				adding,
+				shops[1].call('warehouse-orders', 'cancel', order._id),
+			]);
+
+			expect(cancelled.status).toBe('fulfilled');
+			if (added.status === 'rejected') {
+				expect(added.reason.message).toMatch(
+					/was cancelled, handed over or changed while products were added/
+				);
+			}
+
+			// the order stays cancelled, so it holds nothing: every product
+			// is back in stock and none counts as sold
+			expect((await savedLines(order._id)).isCancelled).toBe(true);
+			expect(await savedOrders(warehouseId)).toHaveLength(0);
+			await expectOrdersMatchStock(warehouseId, initial);
+		} finally {
+			staff.close();
+		}
+	});
 });
