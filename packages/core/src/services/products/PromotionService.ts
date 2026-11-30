@@ -8,7 +8,10 @@ import Logger from 'bunyan';
 import { IPromotionCreateObject } from '@modules/server.common/interfaces/IPromotion';
 import { first } from 'rxjs/operators';
 import _ = require('lodash');
-import { assertValidPromotionInput } from './promotionValidation';
+import {
+	assertValidPromotionInput,
+	promotionWindowDependency,
+} from './promotionValidation';
 
 @injectable()
 @routerName('promotion')
@@ -67,6 +70,42 @@ export class PromotionService extends DBService<Promotion> implements IService {
 				productId: p.product,
 			};
 		});
+	}
+
+	/**
+	 * Validates the update against the stored promotion, then writes it. When
+	 * the update changes one end of the active window, the write only applies
+	 * if the other end is still what was validated against, so two
+	 * overlapping edits cannot leave a reversed window behind.
+	 */
+	async updatePromotion(id: string, updateInput: any): Promise<Promotion> {
+		const existing = await this.throwIfNotExists(id);
+		const input = updateInput ?? {};
+
+		assertValidPromotionInput(input, existing);
+
+		const dependency = promotionWindowDependency(input, existing);
+
+		if (!dependency) {
+			return this.update(id, input);
+		}
+
+		const updated = await this.updateOne(
+			{
+				_id: id,
+				isDeleted: { $eq: false },
+				[dependency.field]: dependency.value,
+			} as any,
+			input
+		);
+
+		if (!updated) {
+			throw new Error(
+				`Promotion with id '${id}' was changed by someone else, please try again!`
+			);
+		}
+
+		return updated;
 	}
 
 	async throwIfNotExists(promotionId: string): Promise<Promotion> {

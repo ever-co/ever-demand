@@ -37,8 +37,9 @@ function toTime(value: unknown): number {
 /**
  * Throws a clear error when the fields of a promotion create or update input
  * are out of range. Fields that are absent (undefined or null) are not
- * checked, so a partial update stays valid; the active window is checked
- * against `existing` for the side the update leaves out.
+ * checked, so a partial update stays valid. For the active window, an absent
+ * (undefined) date is taken from `existing`, while a null date clears that
+ * end of the window and is never compared.
  */
 export function assertValidPromotionInput(
 	input: PromotionNumbersAndDates,
@@ -78,14 +79,42 @@ export function assertValidPromotionInput(
 		}
 	}
 
-	const from = isUnset(input.activeFrom)
-		? existing?.activeFrom
-		: input.activeFrom;
-	const to = isUnset(input.activeTo) ? existing?.activeTo : input.activeTo;
+	// `undefined` means "leave as stored"; `null` means "clear the date",
+	// which removes that end of the window, so there is nothing to compare.
+	const from =
+		input.activeFrom === undefined ? existing?.activeFrom : input.activeFrom;
+	const to =
+		input.activeTo === undefined ? existing?.activeTo : input.activeTo;
 
 	if (!isUnset(from) && !isUnset(to) && toTime(to) < toTime(from)) {
 		throw new Error(
 			'Invalid active period: activeTo must not be before activeFrom!'
 		);
 	}
+}
+
+/**
+ * When an update changes only one end of the active window (and does not
+ * clear it), the check above depends on the stored value of the other end.
+ * Returns that other end, so the write can be made conditional on it still
+ * being the same, and a concurrent edit of the other end cannot slip a
+ * reversed window in between the check and the write. Returns null when the
+ * update does not depend on a stored date.
+ */
+export function promotionWindowDependency(
+	input: PromotionNumbersAndDates,
+	existing: PromotionNumbersAndDates
+): { field: 'activeFrom' | 'activeTo'; value: unknown } | null {
+	const fromSet = !isUnset(input.activeFrom);
+	const toSet = !isUnset(input.activeTo);
+
+	if (fromSet && input.activeTo === undefined) {
+		return { field: 'activeTo', value: existing.activeTo ?? null };
+	}
+
+	if (toSet && input.activeFrom === undefined) {
+		return { field: 'activeFrom', value: existing.activeFrom ?? null };
+	}
+
+	return null;
 }

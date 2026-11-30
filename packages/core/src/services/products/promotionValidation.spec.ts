@@ -2,6 +2,7 @@ import {
 	assertValidPromotionInput,
 	MAX_PROMO_PRICE,
 	MAX_PROMO_PURCHASES_COUNT,
+	promotionWindowDependency,
 } from './promotionValidation';
 
 describe('assertValidPromotionInput', () => {
@@ -125,5 +126,83 @@ describe('assertValidPromotionInput', () => {
 				assertValidPromotionInput({ promoPrice: 4 }, existing)
 			).not.toThrow();
 		});
+
+		it('accepts clearing the end while moving the start past it', () => {
+			expect(() =>
+				assertValidPromotionInput(
+					{ activeFrom: '2026-12-25T00:00:00.000Z', activeTo: null },
+					existing
+				)
+			).not.toThrow();
+		});
+
+		it('accepts clearing the start while moving the end before it', () => {
+			expect(() =>
+				assertValidPromotionInput(
+					{ activeFrom: null, activeTo: '2026-12-01T00:00:00.000Z' },
+					existing
+				)
+			).not.toThrow();
+		});
+
+		it('accepts clearing both dates', () => {
+			expect(() =>
+				assertValidPromotionInput(
+					{ activeFrom: null, activeTo: null },
+					existing
+				)
+			).not.toThrow();
+		});
+	});
+});
+
+describe('promotionWindowDependency', () => {
+	const existing = {
+		activeFrom: new Date('2026-12-10T00:00:00.000Z'),
+		activeTo: new Date('2026-12-20T00:00:00.000Z'),
+	};
+
+	it('depends on the stored start when only the end is changed', () => {
+		expect(
+			promotionWindowDependency({ activeTo: '2026-12-31' }, existing)
+		).toEqual({ field: 'activeFrom', value: existing.activeFrom });
+	});
+
+	it('depends on the stored end when only the start is changed', () => {
+		expect(
+			promotionWindowDependency({ activeFrom: '2026-12-11' }, existing)
+		).toEqual({ field: 'activeTo', value: existing.activeTo });
+	});
+
+	it('matches a missing stored date as null', () => {
+		expect(
+			promotionWindowDependency({ activeTo: '2026-12-31' }, {})
+		).toEqual({ field: 'activeFrom', value: null });
+	});
+
+	it('depends on nothing when both dates are sent or none is', () => {
+		expect(
+			promotionWindowDependency(
+				{ activeFrom: '2026-12-11', activeTo: '2026-12-31' },
+				existing
+			)
+		).toBeNull();
+		expect(promotionWindowDependency({ promoPrice: 3 }, existing)).toBeNull();
+	});
+
+	it('depends on nothing when the one date sent clears it', () => {
+		expect(promotionWindowDependency({ activeTo: null }, existing)).toBeNull();
+		expect(
+			promotionWindowDependency({ activeFrom: null }, existing)
+		).toBeNull();
+	});
+
+	it('depends on nothing when one date is cleared and the other is set', () => {
+		expect(
+			promotionWindowDependency(
+				{ activeFrom: '2026-12-25', activeTo: null },
+				existing
+			)
+		).toBeNull();
 	});
 });
