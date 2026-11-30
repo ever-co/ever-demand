@@ -148,3 +148,109 @@ describe('WarehousesProductsService writes products as refs (regression: order c
 		expect(updateMultiple.mock.calls[0][1]['products.$.product']).toBe(PRODUCT_ID);
 	});
 });
+
+describe('WarehousesProductsService.saveUpdated() writes the stock only when it is sent (regression: a merchant save put back the stock an order took)', () => {
+	let updateMultiple: jest.Mock;
+	let service: WarehousesProductsService;
+
+	/** The stored stock: an order took 2 of 10 since the merchant opened the product. */
+	const STORED_COUNT = 8;
+
+	beforeEach(() => {
+		// applies the `products.$.<field>` $set to the stored element
+		updateMultiple = jest.fn(async (_find, update: Record<string, unknown>) => {
+			const stored: any = {
+				_id: WAREHOUSE_PRODUCT_ID,
+				product: PRODUCT_ID,
+				price: 1500,
+				count: STORED_COUNT,
+				soldCount: 2,
+			};
+			for (const [path, value] of Object.entries(update)) {
+				stored[path.replace(/^products\.\$\./, '')] = value;
+			}
+			return [{ products: [new WarehouseProduct(stored)] }];
+		});
+
+		service = new WarehousesProductsService({
+			throwIfNotExists: jest.fn().mockResolvedValue(undefined),
+			updateMultiple,
+		} as any);
+	});
+
+	/**
+	 * What reaches saveUpdated when the merchant app leaves the count out:
+	 * the warehouse product the merchant opened (count 10) without its count,
+	 * through socket.io (JSON) and the listener's serialization
+	 * (`new WarehouseProduct(u)`, see the @serialization of saveUpdated).
+	 */
+	function receivedWithoutCount(changes: Record<string, unknown>) {
+		const { count, ...sent } = JSON.parse(
+			JSON.stringify(populatedWarehouseProduct(10))
+		);
+		expect(count).toBe(10);
+
+		return new WarehouseProduct({ ...sent, ...changes });
+	}
+
+	it('the serialization keeps a missing count missing', () => {
+		const received = receivedWithoutCount({ price: 999 });
+
+		expect(received.count).toBeUndefined();
+		expect(received).not.toHaveProperty('count');
+		expect(received.price).toBe(999);
+		expect(received.productId).toBe(PRODUCT_ID);
+	});
+
+	it('a save without a count writes no count: the items the order took stay taken', async () => {
+		const saved = await service.saveUpdated(
+			STORE_ID,
+			receivedWithoutCount({ price: 999 })
+		);
+
+		const [, update] = updateMultiple.mock.calls[0];
+		expect(update).not.toHaveProperty(['products.$.count']);
+		expect(update).not.toHaveProperty(['products.$.soldCount']);
+		expect(update['products.$.price']).toBe(999);
+		expect(update['products.$.product']).toBe(PRODUCT_ID);
+
+		expect(saved.count).toBe(STORED_COUNT);
+		expect(saved.soldCount).toBe(2);
+		expect(saved.price).toBe(999);
+	});
+
+	it('a save with a count writes it: the merchant set the stock on purpose', async () => {
+		const saved = await service.saveUpdated(
+			STORE_ID,
+			receivedWithoutCount({ count: 20 })
+		);
+
+		const [, update] = updateMultiple.mock.calls[0];
+		expect(update['products.$.count']).toBe(20);
+		expect(update).not.toHaveProperty(['products.$.soldCount']);
+		expect(saved.count).toBe(20);
+		expect(saved.soldCount).toBe(2);
+	});
+
+	it('a save with a count of 0 writes the 0', async () => {
+		const saved = await service.saveUpdated(
+			STORE_ID,
+			receivedWithoutCount({ count: 0 })
+		);
+
+		expect(updateMultiple.mock.calls[0][1]['products.$.count']).toBe(0);
+		expect(saved.count).toBe(0);
+	});
+
+	it('a save with a null count writes no count: null is no stock (JSON also sends NaN as null)', async () => {
+		const saved = await service.saveUpdated(
+			STORE_ID,
+			receivedWithoutCount({ count: null })
+		);
+
+		expect(updateMultiple.mock.calls[0][1]).not.toHaveProperty([
+			'products.$.count',
+		]);
+		expect(saved.count).toBe(STORED_COUNT);
+	});
+});

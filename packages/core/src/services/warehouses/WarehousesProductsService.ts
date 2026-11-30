@@ -356,7 +356,8 @@ export class WarehousesProductsService
 	}
 
 	/**
-	 * TODO: document
+	 * Saves a warehouse product the merchant edited. The sold count is never
+	 * written, and the stock (`count`) only when it is sent.
 	 *
 	 * @param {string} warehouseId
 	 * @param {WarehouseProduct} _updatedWarehouseProduct
@@ -385,9 +386,15 @@ export class WarehousesProductsService
 
 		const update = warehouseProductUpdate(updatedWarehouseProduct);
 		// Only orders change the sold count (one $inc each): the caller's copy
-		// may be older than the last order. The count is written: merchants
-		// set the stock on purpose.
+		// may be older than the last order.
 		delete update['products.$.soldCount'];
+		// The stock is written only when it is sent: the merchant set it on
+		// purpose. The merchant app leaves it out when the merchant did not
+		// change it, as the count it read may be older than the last order. A
+		// missing (or null) count is no stock: the stored one stays.
+		if (updatedWarehouseProduct.count == null) {
+			delete update['products.$.count'];
+		}
 
 		const updatedWarehouse = (
 			await this.warehousesService.updateMultiple(
