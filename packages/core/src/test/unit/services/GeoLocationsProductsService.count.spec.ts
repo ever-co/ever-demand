@@ -52,8 +52,9 @@ function store(
 		product: TestProduct;
 		count?: number;
 		isProductAvailable?: boolean;
-		// `null` as a client could write it, `undefined` for no field at all
-		images?: null;
+		// what a client could write (`null`, a list with null), `undefined` for
+		// no field at all
+		images?: unknown;
 	}>,
 ) {
 	return {
@@ -303,6 +304,36 @@ describe('GeoLocationsProductsService: the feed count matches the rows it pages 
 			);
 			expect(await count(options)).toBe(2);
 			expect(await count(options, 'pizza')).toBe(2);
+		}
+	});
+
+	it('skips a product whose images are only null entries, with the options the mobile shops send (T-3046)', async () => {
+		const a = product('Pizza');
+		const nullEntry = product('Null entry');
+		const notAnImage = product('Not an image');
+		merchants = [
+			store(0.001, [
+				{ product: a },
+				{ product: nullEntry, images: [null] },
+				{ product: notAnImage, images: [null, 5, 'x'] },
+			]),
+			store(0.01, [{ product: a }]),
+		];
+
+		// shop-mobile-ionic / shop-mobile-expo: imageOrientation and locale
+		const MOBILE_OPTIONS = {
+			...SHOP_OPTIONS,
+			imageOrientation: 0,
+			locale: 'en-US',
+		};
+
+		for (const options of [SHOP_OPTIONS, MOBILE_OPTIONS]) {
+			const page = await rows(options);
+
+			expect(page.map((info) => info.warehouseProduct.productId)).toEqual(
+				[a._id, a._id],
+			);
+			expect(await count(options)).toBe(2);
 		}
 	});
 

@@ -165,37 +165,54 @@ describe('a store login and the fields of a catalog product', () => {
 
 	it('the nearby product feed skips a product without images instead of failing', async () => {
 		const A = await storeWithProduct();
+		// a store whose product keeps its images: the feed still lists it
+		const B = await storeWithProduct();
 		const merchantA = new PyroClient({ token: A.token });
 		const shop = new PyroClient();
 		const original = (await stored(A.productId))!.images;
+		// what the mobile shops send (shop-mobile-ionic slides view):
+		// the images are filtered by orientation and locale
+		const MOBILE_OPTIONS = {
+			...SHOP_OPTIONS,
+			imageOrientation: 1,
+			locale: 'en-US',
+		};
 
-		try {
-			// still a normal field: a store login can clear it
-			await merchantA.call('product', 'update', A.productId, {
-				images: null,
-			});
-			expect((await stored(A.productId))!.images).toBeNull();
-
+		async function feed(options: Record<string, unknown>) {
 			const page = await shop.call<any[]>(
 				'geo-location-products',
 				'geoLocationProductsByPaging',
 				geoLocation(),
 				{ skip: 0, limit: 100000 },
-				SHOP_OPTIONS,
+				options,
 			);
 			const count = await shop.call<number>(
 				'geo-location-products',
 				'getCountOfGeoLocationProducts',
 				geoLocation(),
-				SHOP_OPTIONS,
+				options,
 			);
 
-			const productIds = page.map(
-				(info) => info.warehouseProduct.product._id,
-			);
-			expect(productIds).not.toContain(A.productId);
-			expect(page.length).toBeGreaterThan(0);
 			expect(count).toBe(page.length);
+			return page.map((info) => info.warehouseProduct.product._id);
+		}
+
+		try {
+			// still a normal field: a store login can clear it, or leave
+			// only entries that are not images
+			for (const images of [null, [null]]) {
+				await merchantA.call('product', 'update', A.productId, {
+					images,
+				});
+				expect((await stored(A.productId))!.images).toEqual(images);
+
+				for (const options of [SHOP_OPTIONS, MOBILE_OPTIONS]) {
+					const productIds = await feed(options);
+
+					expect(productIds).not.toContain(A.productId);
+					expect(productIds).toContain(B.productId);
+				}
+			}
 		} finally {
 			// the stores of later suites are near the same point
 			await mongo
