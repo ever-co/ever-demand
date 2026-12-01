@@ -52,6 +52,9 @@ function store(
 		product: TestProduct;
 		count?: number;
 		isProductAvailable?: boolean;
+		// what a client could write (`null`, a list with null), `undefined` for
+		// no field at all
+		images?: unknown;
 	}>,
 ) {
 	return {
@@ -71,6 +74,18 @@ function store(
 			// a key set to `undefined` leaves the field out of the document
 			const isProductAvailable =
 				'isProductAvailable' in offer ? offer.isProductAvailable : true;
+			const images =
+				'images' in offer
+					? offer.images
+					: [
+							{
+								locale: 'en-US',
+								url: 'https://example.com/p.png',
+								width: 100,
+								height: 100,
+								orientation: 0,
+							},
+						];
 
 			return {
 				_id: id(),
@@ -91,15 +106,7 @@ function store(
 					description: [],
 					details: [],
 					categories: [],
-					images: [
-						{
-							locale: 'en-US',
-							url: 'https://example.com/p.png',
-							width: 100,
-							height: 100,
-							orientation: 0,
-						},
-					],
+					...(images === undefined ? {} : { images }),
 				},
 			};
 		}),
@@ -274,6 +281,60 @@ describe('GeoLocationsProductsService: the feed count matches the rows it pages 
 		]);
 		expect(await count(SHOP_OPTIONS, 'pizza')).toBe(page.length);
 		expect(await count(SHOP_OPTIONS, 'nothing like it')).toBe(0);
+	});
+
+	it('skips a product without images instead of failing the feed (T-3046)', async () => {
+		const a = product('Pizza');
+		const nullImages = product('Null images');
+		const noImages = product('No images');
+		merchants = [
+			store(0.001, [
+				{ product: a },
+				{ product: nullImages, images: null },
+				{ product: noImages, images: undefined },
+			]),
+			store(0.01, [{ product: a }]),
+		];
+
+		for (const options of [SHOP_OPTIONS, { locale: 'en-US' }]) {
+			const page = await rows(options);
+
+			expect(page.map((info) => info.warehouseProduct.productId)).toEqual(
+				[a._id, a._id],
+			);
+			expect(await count(options)).toBe(2);
+			expect(await count(options, 'pizza')).toBe(2);
+		}
+	});
+
+	it('skips a product whose images are only null entries, with the options the mobile shops send (T-3046)', async () => {
+		const a = product('Pizza');
+		const nullEntry = product('Null entry');
+		const notAnImage = product('Not an image');
+		merchants = [
+			store(0.001, [
+				{ product: a },
+				{ product: nullEntry, images: [null] },
+				{ product: notAnImage, images: [null, 5, 'x'] },
+			]),
+			store(0.01, [{ product: a }]),
+		];
+
+		// shop-mobile-ionic / shop-mobile-expo: imageOrientation and locale
+		const MOBILE_OPTIONS = {
+			...SHOP_OPTIONS,
+			imageOrientation: 0,
+			locale: 'en-US',
+		};
+
+		for (const options of [SHOP_OPTIONS, MOBILE_OPTIONS]) {
+			const page = await rows(options);
+
+			expect(page.map((info) => info.warehouseProduct.productId)).toEqual(
+				[a._id, a._id],
+			);
+			expect(await count(options)).toBe(2);
+		}
 	});
 
 	it('still returns 0 when the store lookup fails', async () => {

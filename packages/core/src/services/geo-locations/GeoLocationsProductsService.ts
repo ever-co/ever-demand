@@ -173,8 +173,16 @@ export class GeoLocationsProductsService
 			return true;
 		}
 
-		wProduct.product.images = wProduct.product.images.filter((i) => {
+		// a product without images (null, no field, or only entries such as
+		// null that are not images) is left out below instead of failing the
+		// whole feed: a store login can write any list (product.update)
+		const images = Array.isArray(wProduct.product.images)
+			? wProduct.product.images
+			: [];
+		wProduct.product.images = images.filter((i) => {
 			return (
+				i != null &&
+				typeof i === 'object' &&
 				(options.imageOrientation !== undefined
 					? options.imageOrientation === 1
 						? i.orientation === 1

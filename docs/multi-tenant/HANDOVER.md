@@ -74,6 +74,9 @@ Independent security review of #1668 (2026-11-27, at 2d425c23), fixed on this br
   Still to note: a kept `?tenant=` link (shop-web-gatsby, Expo web, common-angular) wins over the host; revisit when
   custom domains come (a tenant's own domain should win).
 Creates from the socket API drop server-side fields (`stripProtectedFields` on register / create paths). A caller's `_id` / `id` is dropped on creates too.
+`product.update` / `product.save` (open to every store login, the catalog is shared) drop them as well, with `_id` / `id`,
+so a store login can no longer remove a catalog product (`isDeleted`) or `$unset` its images; the nearby product feed
+skips a product without images instead of failing (T-3046).
 
 Re-review (at 81759342), fixed with tests:
 - `SUPER_ADMIN_EMAIL` is looked up in the platform (default) tenant only (not deleted), and refused, without case, to
