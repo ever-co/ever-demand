@@ -525,4 +525,258 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 			staff.close();
 		}
 	});
+
+	/**
+	 * A new store with a product in plenty and 16 more; every customer has an
+	 * order of 1 x first and 1 of each of the 16 (the lines to remove). Many
+	 * lines keep a remove busy, so the customer's call lands while it runs.
+	 */
+	async function ordersWithLinesToRemove() {
+		const warehouseId = (await createWarehouse()).id;
+		const first = (await createProduct()).id;
+		await addProductToWarehouse(warehouseId, first, 100, 500);
+
+		const removed: string[] = [];
+		for (let i = 0; i < 16; i++) {
+			const productId = (await createProduct()).id;
+			await addProductToWarehouse(warehouseId, productId, 50, 300);
+			removed.push(productId);
+		}
+
+		const initial: Record<string, number> = { [first]: 100 };
+		for (const productId of removed) {
+			initial[productId] = 50;
+		}
+
+		const created: { _id: string; products: { _id: string }[] }[] = [];
+		for (let i = 0; i < CUSTOMERS; i++) {
+			created.push(
+				await shops[i].call('warehouse-orders', 'create', {
+					warehouseId,
+					userId: customerIds[i],
+					products: [
+						{ productId: first, count: 1 },
+						...removed.map((productId) => ({
+							productId,
+							count: 1,
+						})),
+					],
+				})
+			);
+		}
+
+		return { warehouseId, first, removed, initial, created };
+	}
+
+	/** A refused order.removeProducts says the order changed under it. */
+	const expectRemoveRefusedAsStale = (
+		result: PromiseSettledResult<unknown>
+	) => {
+		if (result.status === 'rejected') {
+			expect(result.reason.message).toMatch(
+				/is cancelled|was cancelled, handed over or changed while products were removed/
+			);
+		}
+	};
+
+	it('order.removeProducts racing a customer addMore keeps the added line and the stock right', async () => {
+		const { warehouseId, first, removed, initial, created } =
+			await ordersWithLinesToRemove();
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			// the store removes the 16 lines of every order while each
+			// customer adds 2 more x first, all at once
+			const results = await Promise.allSettled(
+				created.flatMap((order, i) => [
+					staff.call('order', 'removeProducts', order._id, removed),
+					shops[i].call(
+						'warehouse-orders',
+						'addMore',
+						warehouseId,
+						customerIds[i],
+						order._id,
+						[{ productId: first, count: 2 }]
+					),
+				])
+			);
+
+			const removes = results.filter((_r, i) => i % 2 === 0);
+			const adds = results.filter((_r, i) => i % 2 === 1);
+
+			// no add is refused, and a refused remove only says it was stale
+			expect(adds.filter((r) => r.status === 'rejected')).toEqual([]);
+			removes.forEach(expectRemoveRefusedAsStale);
+
+			const orders = await expectOrdersMatchStock(warehouseId, initial);
+			expect(orders).toHaveLength(CUSTOMERS);
+
+			// every order keeps the line its customer added, and holds the 16
+			// lines only when their remove was refused
+			for (let i = 0; i < CUSTOMERS; i++) {
+				const { lines } = await savedLines(created[i]._id);
+				const kept =
+					removes[i].status === 'rejected'
+						? removed.map((productId) => `${productId} x 1`)
+						: [];
+
+				expect([...lines].sort()).toEqual(
+					[`${first} x 1`, `${first} x 2`, ...kept].sort()
+				);
+			}
+		} finally {
+			staff.close();
+		}
+	});
+
+	it('order.removeProducts racing a customer cancel puts every product back into stock once', async () => {
+		const { initial, warehouseId, removed, created } =
+			await ordersWithLinesToRemove();
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			const removing = created.map((order) =>
+				staff.call('order', 'removeProducts', order._id, removed)
+			);
+
+			// a remove puts its first line back (its sold count drops): the
+			// customers cancel now, while the other removes still run
+			const deadline = Date.now() + 15_000;
+			for (;;) {
+				const counts = await storeCounts(warehouseId);
+				if (removed.some((p) => counts[p].soldCount < CUSTOMERS)) {
+					break;
+				}
+				if (Date.now() > deadline) {
+					throw new Error('order.removeProducts put no line back');
+				}
+			}
+
+			const results = await Promise.allSettled([
+				...removing,
+				...created.map((order, i) =>
+					shops[i].call('warehouse-orders', 'cancel', order._id)
+				),
+			]);
+
+			const removes = results.slice(0, CUSTOMERS);
+			const cancels = results.slice(CUSTOMERS);
+
+			expect(cancels.filter((r) => r.status === 'rejected')).toEqual([]);
+			removes.forEach(expectRemoveRefusedAsStale);
+
+			// every order is cancelled, so none holds anything: every
+			// product is back in stock exactly once and none counts as sold
+			for (const order of created) {
+				expect((await savedLines(order._id)).isCancelled).toBe(true);
+			}
+			expect(await savedOrders(warehouseId)).toHaveLength(0);
+			await expectOrdersMatchStock(warehouseId, initial);
+		} finally {
+			staff.close();
+		}
+	});
+
+	it('order.addProductComment calls at once on one order keep every comment and a line added meanwhile', async () => {
+		const { warehouseId, first, removed, initial, created } =
+			await ordersWithLinesToRemove();
+
+		// each customer comments on every line of the order at once, from
+		// one device, while adding 2 more x first from the next one
+		const results = await Promise.allSettled(
+			created.flatMap((order, i) => [
+				...order.products.map((line, k) =>
+					shops[i].call(
+						'order',
+						'addProductComment',
+						order._id,
+						line._id,
+						`note ${k}`
+					)
+				),
+				shops[(i + 1) % CUSTOMERS].call(
+					'warehouse-orders',
+					'addMore',
+					warehouseId,
+					customerIds[i],
+					order._id,
+					[{ productId: first, count: 2 }]
+				),
+			])
+		);
+
+		expect(results.filter((r) => r.status === 'rejected')).toEqual([]);
+
+		// no comment overwrote another one, nor the line the add appended
+		for (const order of created) {
+			const saved = await mongo
+				.db(DB_NAME)
+				.collection('orders')
+				.findOne({ _id: new ObjectId(order._id) });
+
+			expect(
+				saved!.products.map((line: any) => ({
+					line: `${String(line.product._id)} x ${line.count}`,
+					comment: line.comment,
+				}))
+			).toEqual([
+				...[first, ...removed].map((productId, k) => ({
+					line: `${productId} x 1`,
+					comment: `note ${k}`,
+				})),
+				{ line: `${first} x 2`, comment: undefined },
+			]);
+		}
+		await expectOrdersMatchStock(warehouseId, initial);
+	});
+
+	it('order.removeProducts and decreaseOrderProducts put the stock back even when the sold count is lower than the line', async () => {
+		const { warehouseId, first, second } = await storeWithPlenty();
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			const order = await shops[0].call<{ _id: string }>(
+				'warehouse-orders',
+				'create',
+				{
+					warehouseId,
+					userId: customerIds[0],
+					products: [
+						{ productId: first, count: 3 },
+						{ productId: second, count: 2 },
+					],
+				}
+			);
+
+			// the sold counts lag behind the order (a seeded order, or a
+			// sold-count raise that failed and was only logged)
+			await mongo
+				.db(DB_NAME)
+				.collection('warehouses')
+				.updateOne(
+					{ _id: new ObjectId(warehouseId) },
+					{ $set: { 'products.$[].soldCount': 0 } }
+				);
+
+			await staff.call(
+				'order',
+				'decreaseOrderProducts',
+				order._id,
+				[{ productId: first, count: 2 }],
+				warehouseId
+			);
+			await staff.call('order', 'removeProducts', order._id, [second]);
+
+			expect((await savedLines(order._id)).lines).toEqual([
+				`${first} x 1`,
+			]);
+			// the order holds 1 x first: every other item is back in stock
+			expect(await storeCounts(warehouseId)).toMatchObject({
+				[first]: { count: 99, soldCount: 0 },
+				[second]: { count: 50, soldCount: 0 },
+			});
+		} finally {
+			staff.close();
+		}
+	});
 });

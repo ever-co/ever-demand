@@ -222,7 +222,7 @@ describe('OrdersService order product changes', () => {
 			}
 		);
 
-		it('removes a line of an open order, restocks the order store and saves the order', async () => {
+		it('removes a line of an open order, saves the order and then restocks the order store', async () => {
 			const order = await service.removeProducts(ORDER_ID, ['p1']);
 
 			expect(stock.decreaseSoldCount).toHaveBeenCalledTimes(1);
@@ -233,10 +233,105 @@ describe('OrdersService order product changes', () => {
 			);
 			expect(stock.increaseCount).toHaveBeenCalledTimes(1);
 			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 3);
-			expect(update).toHaveBeenCalledWith(ORDER_ID, {
-				products: [expect.objectContaining({ product: { id: 'p2' } })],
-			});
+			// one conditional write, that matches only an order whose
+			// products can still change and that nothing wrote since the read
+			expect(update).not.toHaveBeenCalled();
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(updateIfMatches).toHaveBeenCalledWith(
+				ORDER_ID,
+				{ ...productsCanChangeOrderFilter, _updatedAt: UPDATED_AT },
+				{
+					products: [
+						expect.objectContaining({ product: { id: 'p2' } }),
+					],
+				}
+			);
 			expect(order.products).toHaveLength(1);
+			// the stock goes back only once the order no longer holds the line
+			expect(updateIfMatches.mock.invocationCallOrder[0]).toBeLessThan(
+				Math.min(
+					...stock.decreaseSoldCount.mock.invocationCallOrder,
+					...stock.increaseCount.mock.invocationCallOrder
+				)
+			);
+		});
+
+		it('a save that matches nothing (cancelled, handed over or changed since the read) throws and leaves the stock unchanged', async () => {
+			updateIfMatches.mockResolvedValueOnce(null);
+
+			await expect(
+				service.removeProducts(ORDER_ID, ['p1'])
+			).rejects.toThrow(
+				/was cancelled, handed over or changed while products were removed/
+			);
+
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			expect(stock.decreaseCount).not.toHaveBeenCalled();
+			expect(stock.increaseSoldCount).not.toHaveBeenCalled();
+			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
+		});
+
+		it('a failed order save leaves the stock unchanged', async () => {
+			updateIfMatches.mockRejectedValueOnce(
+				new Error('order write failed')
+			);
+
+			await expect(
+				service.removeProducts(ORDER_ID, ['p1'])
+			).rejects.toThrow('order write failed');
+
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
+		});
+
+		it('a sold count lower than the removed line still puts the line back into stock and returns the saved order', async () => {
+			// e.g. a seeded order, or a sold-count raise that was only logged
+			const low = new Error(
+				'Request to decrease count of more products than available'
+			);
+			stock.decreaseSoldCount.mockRejectedValue(low);
+
+			const order = await service.removeProducts(ORDER_ID, ['p1']);
+
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(order.products).toHaveLength(1);
+			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 3);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{ warehouseId: STORE_ID, productId: 'p1', count: 3, err: low },
+				expect.any(String)
+			);
+		});
+
+		it('a line that cannot be put back into stock is logged, and the other lines still go back', async () => {
+			const removed = new Error('Cannot find product');
+			stock.increaseCount.mockImplementation(
+				async (_store, productId) => {
+					if (productId === 'p1') {
+						throw removed;
+					}
+				}
+			);
+
+			const order = await service.removeProducts(ORDER_ID, ['p1', 'p2']);
+
+			expect(order.products).toHaveLength(0);
+			expect(stock.increaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 3],
+				[STORE_ID, 'p2', 1],
+			]);
+			expect(stock.decreaseSoldCount).toHaveBeenCalledTimes(2);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{
+					warehouseId: STORE_ID,
+					productId: 'p1',
+					count: 3,
+					err: removed,
+				},
+				expect.any(String)
+			);
 		});
 	});
 
@@ -316,7 +411,7 @@ describe('OrdersService order product changes', () => {
 			}
 		);
 
-		it('lowers the line count of an open order, restocks the order store and saves the order', async () => {
+		it('lowers the line count of an open order, saves the order and then restocks the order store', async () => {
 			const order = await service.decreaseOrderProducts(
 				ORDER_ID,
 				[{ productId: 'p1', count: 2 }],
@@ -332,19 +427,96 @@ describe('OrdersService order product changes', () => {
 			expect(stock.increaseCount).toHaveBeenCalledTimes(1);
 			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 2);
 			expect(stock.decreaseCount).not.toHaveBeenCalled();
-			expect(update).toHaveBeenCalledWith(ORDER_ID, {
-				products: [
-					expect.objectContaining({
-						product: { id: 'p1' },
-						count: 1,
-					}),
-					expect.objectContaining({
-						product: { id: 'p2' },
-						count: 1,
-					}),
-				],
-			});
+			// one conditional write, that matches only an order whose
+			// products can still change and that nothing wrote since the read
+			expect(update).not.toHaveBeenCalled();
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(updateIfMatches).toHaveBeenCalledWith(
+				ORDER_ID,
+				{ ...productsCanChangeOrderFilter, _updatedAt: UPDATED_AT },
+				{
+					products: [
+						expect.objectContaining({
+							product: { id: 'p1' },
+							count: 1,
+						}),
+						expect.objectContaining({
+							product: { id: 'p2' },
+							count: 1,
+						}),
+					],
+				}
+			);
 			expect(order.products).toHaveLength(2);
+			// the stock goes back only once the order holds the lower count
+			expect(updateIfMatches.mock.invocationCallOrder[0]).toBeLessThan(
+				Math.min(
+					...stock.decreaseSoldCount.mock.invocationCallOrder,
+					...stock.increaseCount.mock.invocationCallOrder
+				)
+			);
+		});
+
+		it('a save that matches nothing (cancelled, handed over or changed since the read) throws and leaves the stock unchanged', async () => {
+			updateIfMatches.mockResolvedValueOnce(null);
+
+			await expect(
+				service.decreaseOrderProducts(
+					ORDER_ID,
+					[{ productId: 'p1', count: 2 }],
+					STORE_ID
+				)
+			).rejects.toThrow(
+				/was cancelled, handed over or changed while product counts were lowered/
+			);
+
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			expect(stock.decreaseCount).not.toHaveBeenCalled();
+			expect(stock.increaseSoldCount).not.toHaveBeenCalled();
+			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
+		});
+
+		it('a failed order save leaves the stock unchanged', async () => {
+			updateIfMatches.mockRejectedValueOnce(
+				new Error('order write failed')
+			);
+
+			await expect(
+				service.decreaseOrderProducts(
+					ORDER_ID,
+					[{ productId: 'p1', count: 2 }],
+					STORE_ID
+				)
+			).rejects.toThrow('order write failed');
+
+			expect(stock.increaseCount).not.toHaveBeenCalled();
+			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
+		});
+
+		it('a sold count lower than the decrease still puts the items back into stock and returns the saved order', async () => {
+			const low = new Error(
+				'Request to decrease count of more products than available'
+			);
+			stock.decreaseSoldCount.mockRejectedValue(low);
+
+			const order = await service.decreaseOrderProducts(
+				ORDER_ID,
+				[{ productId: 'p1', count: 2 }],
+				STORE_ID
+			);
+
+			// saved once, and not reported as failed: a retry would lower
+			// the count again
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(order.products[0].count).toBe(1);
+			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 2);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{ warehouseId: STORE_ID, productId: 'p1', count: 2, err: low },
+				expect.any(String)
+			);
 		});
 	});
 
