@@ -25,9 +25,18 @@ const PRODUCT_ID = new Types.ObjectId().toHexString();
 
 describe('assertValidStockChange', () => {
 	it('keeps accepting whole numbers from 0 to the upper bound', () => {
-		// 5,000,000: an order line grown by many addProducts calls, which a
-		// cancel must be able to put back into stock
-		for (const count of [0, 1, 2, 250, 5000000, MAX_STOCK_CHANGE]) {
+		// 1,010,000 and 5,000,000: an order line grown by many addProducts
+		// calls (10,000 each), which a cancel or a line removal must be able to
+		// put back into stock and lower the sold count of
+		for (const count of [
+			0,
+			1,
+			2,
+			250,
+			1010000,
+			5000000,
+			MAX_STOCK_CHANGE,
+		]) {
 			expect(() => assertValidStockChange(count)).not.toThrow();
 		}
 	});
