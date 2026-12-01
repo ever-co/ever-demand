@@ -66,7 +66,7 @@ Independent security review of #1668 (2026-11-27, at 2d425c23), fixed on this br
   or in another tenant = no login); removals and bans clear the 30 s account cache (`tenant/account-cache.ts`).
 - MEDIUM: logins take exact strings only (no `{ $regex }`), look only in the request's tenant when it names one, and
   a login is blocked for 15 min after 10 wrong passwords (`services/auth/login-throttle.ts`, per process). Wrong
-  current passwords of `updatePassword` count the same way, per account, and a store login changes only its own
+  current passwords of `updatePassword` count the same way, per account and client address, and a store login changes only its own
   store's password (T-3043).
 - MEDIUM: the first admin is no longer a platform super-admin. Only `SUPER_ADMIN_EMAIL` is, set at every boot
   (`services/admins/super-admin.ts`), and never while that admin still has the default password "admin".
