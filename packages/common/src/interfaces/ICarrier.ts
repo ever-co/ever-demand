@@ -36,6 +36,18 @@ export interface ICarrierCreateObject extends DBCreateObject, ITenantScoped {
 	isSharedCarrier: boolean;
 
 	/**
+	 * The store (Warehouse id) whose login registered this carrier, which may
+	 * then edit, re-password and remove it. Set by the server only
+	 * (CarriersService.register); never taken from a client. Absent for
+	 * carriers an admin registered: an admin assigns those to a store
+	 * through the store's carriersIds.
+	 *
+	 * @type {string}
+	 * @memberof ICarrierCreateObject
+	 */
+	ownerWarehouseId?: string;
+
+	/**
 	 * Url to Carrier logo/photo
 	 *
 	 * @type {string}

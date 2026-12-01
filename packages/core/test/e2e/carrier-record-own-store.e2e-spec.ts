@@ -21,11 +21,12 @@ import { DB_NAME, MONGO_URL } from './server';
  * carrier: removeCarrier deletes the record, so the carrier can no longer log
  * in, and removeCarriersByIds marks a whole list deleted (T-3012).
  *
- * A store's own carrier is one its carriersIds or usedCarriersIds list with
- * the exact id, while it has restricted carriers, and that no other store
- * (not deleted) lists. A store writes its own usedCarriersIds (warehouse.save),
- * so listing a carrier another store lists proves nothing. Admins still change
- * every carrier of their tenant.
+ * A store's own carrier is one an admin assigned to it (its carriersIds lists
+ * the exact id) or one its login registered (T-3025), while it has restricted
+ * carriers, and that no other store (not deleted) lists. A store writes its
+ * own usedCarriersIds (warehouse.save), so listing a carrier proves nothing
+ * (store-claimed-carrier.e2e-spec.ts). Admins still change every carrier of
+ * their tenant.
  *
  * The calls go through the GraphQL API and the socket.io routers the apps use,
  * with each login; the database is the judge.
@@ -284,14 +285,22 @@ describe("a store login and another store's carrier", () => {
 		]).toEqual(before);
 	});
 
-	it('lets store A edit its own carriers (usedCarriersIds and carriersIds); updateCarrierStatus answers the carrier', async () => {
-		const added = await createCarrier();
+	it('lets store A edit its own carriers (registered by its login and assigned in carriersIds); updateCarrierStatus answers the carrier', async () => {
 		const assigned = await createCarrier();
 		const A = await storeWithLogin({
 			hasRestrictedCarriers: true,
-			usedCarriersIds: [added.id],
 			carriersIds: [assigned.id],
 		});
+		// the merchant app's "add a new carrier" registers it with the
+		// store's login (its owner) and lists it in usedCarriersIds
+		const added = await createCarrier(undefined, A.token);
+		await mongo
+			.db(DB_NAME)
+			.collection('warehouses')
+			.updateOne(
+				{ _id: new ObjectId(A.warehouseId) },
+				{ $set: { usedCarriersIds: [added.id] } },
+			);
 
 		expect(
 			await gqlOutcome(
@@ -411,11 +420,11 @@ describe("a store login and another store's carrier", () => {
 		const shared = await createCarrier();
 		await storeWithLogin({
 			hasRestrictedCarriers: true,
-			usedCarriersIds: [carrierOfA.id, shared.id],
+			carriersIds: [carrierOfA.id, shared.id],
 		});
 		const B = await storeWithLogin({
 			hasRestrictedCarriers: true,
-			usedCarriersIds: [carrierOfB.id, shared.id],
+			carriersIds: [carrierOfB.id, shared.id],
 		});
 		const ids = [carrierOfA.id, carrierOfB.id, shared.id];
 		const stored = () => Promise.all(ids.map(storedCarrier));
@@ -457,13 +466,13 @@ describe("a store login and another store's carrier", () => {
 	});
 
 	it('lets store A remove its own carriers, and an admin any carrier of the tenant', async () => {
-		const removedByA = await createCarrier();
 		const markedByA = await createCarrier();
 		const A = await storeWithLogin({
 			hasRestrictedCarriers: true,
-			usedCarriersIds: [removedByA.id],
 			carriersIds: [markedByA.id],
 		});
+		// registered by store A's login: its owner
+		const removedByA = await createCarrier(undefined, A.token);
 		const removedByAdmin = await createCarrier();
 		const markedByAdmin = await createCarrier();
 		await storeWithLogin({

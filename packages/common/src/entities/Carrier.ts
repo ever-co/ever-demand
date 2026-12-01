@@ -252,6 +252,20 @@ class Carrier extends DBObject<ICarrier, ICarrierCreateObject>
 	isSharedCarrier: boolean;
 
 	/**
+	 * The store (Warehouse id) whose login registered this carrier (the
+	 * merchant app's "add a new carrier"), which may then edit, re-password
+	 * and remove it. Set by the server only (CarriersService.register);
+	 * never taken from a client. Absent for carriers an admin registered: an
+	 * admin assigns those to a store through the store's carriersIds.
+	 *
+	 * @type {string}
+	 * @memberof Carrier
+	 */
+	@Schema({ type: String, required: false })
+	@Column()
+	ownerWarehouseId?: string;
+
+	/**
 	 * Full name of the Carrier
 	 *
 	 * @readonly

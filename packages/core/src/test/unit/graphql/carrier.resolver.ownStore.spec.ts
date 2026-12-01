@@ -3,14 +3,29 @@ import 'reflect-metadata';
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
 // this unit test: only the carrier writes (`updateCarrier()`,
 // `updateCarrierStatus()`, `removeCarrier()` and `removeCarriersByIds()`) are
-// exercised, against stub services.
+// exercised, against stub services. The T-3025 block at the end runs the
+// real WarehousesCarriersService.getOwnCarrier on stub stores and carriers.
 jest.mock('../../../services/carriers', () => ({ CarriersService: class {} }));
 jest.mock('../../../services/devices', () => ({ DevicesService: class {} }));
 jest.mock('../../../services/warehouses', () => ({
 	WarehousesCarriersService: class {},
 }));
+jest.mock('@pyro/io', () => ({
+	asyncListener: () => () => undefined,
+	observableListener: () => () => undefined,
+	routerName: () => () => undefined,
+}));
+jest.mock('@pyro/db-server/entity-service', () => ({
+	EntityService: class {},
+}));
+jest.mock('../../../services/warehouses/WarehousesService', () => ({
+	WarehousesService: class {},
+}));
+jest.mock('../../../services/auth', () => ({}));
+jest.mock('../../../env', () => ({ env: {} }));
 
 import { CarrierResolver } from '../../../graphql/carriers/carrier.resolver';
+import { WarehousesCarriersService } from '../../../services/warehouses/WarehousesCarriersService';
 import { TenantContext, TenantCtx } from '../../../tenant/tenant-context';
 
 /**
@@ -288,6 +303,172 @@ describe('CarrierResolver: a store login removes its own carriers only (T-3012)'
 		expect(removeMultipleByIds.mock.calls).toEqual([
 			[[other, shared]],
 			[[other, shared]],
+		]);
+	});
+});
+
+/**
+ * A store writes its own usedCarriersIds (warehouse.save; the merchant app's
+ * "existing carriers" adds every active carrier there). A carrier that no
+ * other store listed was the store's own as soon as it listed it, so any
+ * store login could claim a carrier an admin had not assigned to anyone, or
+ * that another store registered and no longer lists, and then edit, block or
+ * remove it (T-3025). A store's own carriers are now those an admin assigned
+ * to it (carriersIds) and those its login registered (ownerWarehouseId).
+ *
+ * The real WarehousesCarriersService.getOwnCarrier decides here, on stub
+ * stores and carriers: store S lists every carrier below in
+ * usedCarriersIds, and no other store lists any of them.
+ */
+describe('CarrierResolver: a carrier a store login only claimed (T-3025)', () => {
+	const t = '0000000000000000000000aa';
+	const storeS: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'storeS', role: 'warehouse' },
+	};
+	/** registered by an admin, assigned to no store */
+	const claimed = '5f1e2d3c4b5a69788796a601';
+	/** registered by store T's login; store T no longer lists it */
+	const claimedFromT = '5f1e2d3c4b5a69788796a602';
+	/** registered by store S's login (the merchant app's "new carrier") */
+	const owned = '5f1e2d3c4b5a69788796a603';
+	/** registered by an admin, who assigned it to store S (carriersIds) */
+	const assigned = '5f1e2d3c4b5a69788796a604';
+	const refusal = (id: string) =>
+		`Not allowed: carrier ${id} is not this store's carrier`;
+
+	const carriers: Record<
+		string,
+		{ id: string; isDeleted: boolean; ownerWarehouseId?: string }
+	> = {
+		[claimed]: { id: claimed, isDeleted: false },
+		[claimedFromT]: {
+			id: claimedFromT,
+			isDeleted: false,
+			ownerWarehouseId: 'storeT',
+		},
+		[owned]: { id: owned, isDeleted: false, ownerWarehouseId: 'storeS' },
+		[assigned]: { id: assigned, isDeleted: false },
+	};
+	const store = {
+		id: 'storeS',
+		isDeleted: false,
+		hasRestrictedCarriers: true,
+		carriersIds: [assigned],
+		usedCarriersIds: [claimed, claimedFromT, owned, assigned],
+	};
+
+	let update: jest.Mock;
+	let updateStatus: jest.Mock;
+	let remove: jest.Mock;
+	let removeMultipleByIds: jest.Mock;
+	let resolver: CarrierResolver;
+
+	beforeEach(() => {
+		update = jest.fn(async (id, updateInput) => ({ id, ...updateInput }));
+		updateStatus = jest.fn(async (id, status) => ({ id, status }));
+		remove = jest.fn(async () => undefined);
+		removeMultipleByIds = jest.fn(async () => undefined);
+
+		const carriersService = {
+			update,
+			updateStatus,
+			remove,
+			removeMultipleByIds,
+			throwIfNotExists: jest.fn(async () => undefined),
+			getCurrent: jest.fn(async (id: string) => carriers[id] ?? null),
+			find: jest.fn(async ({ _id }: { _id: { $in: string[] } }) =>
+				_id.$in.map((id) => ({ id })),
+			),
+		};
+		const warehousesService = {
+			getCurrent: jest.fn(async (id: string) =>
+				id === store.id ? store : null,
+			),
+			// no other store lists any of the carriers
+			count: jest.fn(async () => 0),
+		};
+
+		resolver = new CarrierResolver(
+			carriersService as any,
+			{} as any,
+			new WarehousesCarriersService(
+				carriersService as any,
+				warehousesService as any,
+				(() => ({})) as any,
+			),
+		);
+	});
+
+	/** Each carrier write of the merchant app on `id`: `done` or its error. */
+	const everyWrite = async (id: string) => {
+		const outcome = (call: Promise<unknown>) =>
+			call.then(
+				() => 'done',
+				(err: Error) => err.message,
+			);
+
+		return {
+			updateCarrier: await outcome(
+				resolver.updateCarrier(undefined, {
+					id,
+					updateInput: { firstName: 'Mallory', isActive: false },
+				}),
+			),
+			updateCarrierStatus: await outcome(
+				resolver.updateCarrierStatus(undefined, {
+					id,
+					status: 'Blocked',
+				}),
+			),
+			removeCarrier: await outcome(
+				resolver.removeCarrier(undefined, { id }),
+			),
+			removeCarriersByIds: await outcome(
+				resolver.removeCarriersByIds(undefined, { ids: [id] }),
+			),
+		};
+	};
+
+	it('refuses every write of a store login on a carrier it only lists in usedCarriersIds, and writes nothing', async () => {
+		await TenantContext.run(storeS, async () => {
+			for (const id of [claimed, claimedFromT]) {
+				expect(await everyWrite(id)).toEqual({
+					updateCarrier: refusal(id),
+					updateCarrierStatus: refusal(id),
+					removeCarrier: refusal(id),
+					removeCarriersByIds: refusal(id),
+				});
+			}
+		});
+
+		expect(update).not.toHaveBeenCalled();
+		expect(updateStatus).not.toHaveBeenCalled();
+		expect(remove).not.toHaveBeenCalled();
+		expect(removeMultipleByIds).not.toHaveBeenCalled();
+	});
+
+	it('lets a store login write the carriers it registered and those an admin assigned to it', async () => {
+		await TenantContext.run(storeS, async () => {
+			for (const id of [owned, assigned]) {
+				expect(await everyWrite(id)).toEqual({
+					updateCarrier: 'done',
+					updateCarrierStatus: 'done',
+					removeCarrier: 'done',
+					removeCarriersByIds: 'done',
+				});
+			}
+		});
+
+		expect(update.mock.calls.map(([id]) => id)).toEqual([owned, assigned]);
+		expect(updateStatus.mock.calls.map(([id]) => id)).toEqual([
+			owned,
+			assigned,
+		]);
+		expect(remove.mock.calls).toEqual([[owned], [assigned]]);
+		expect(removeMultipleByIds.mock.calls).toEqual([
+			[[owned]],
+			[[assigned]],
 		]);
 	});
 });

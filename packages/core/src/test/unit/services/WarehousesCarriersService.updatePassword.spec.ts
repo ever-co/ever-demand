@@ -34,23 +34,32 @@ import { AuthService } from '../../../services/auth/AuthService';
 import { WarehousesCarriersService } from '../../../services/warehouses/WarehousesCarriersService';
 
 describe('WarehousesCarriersService.updatePassword', () => {
-	const ownCarrierId = 'carrier-own';
-	const otherCarrierId = 'carrier-other';
-	// Listed by warehouse-1 and by warehouse-2 (for example a warehouse that
-	// registered itself with a victim's carrier in usedCarriersIds).
-	const contestedCarrierId = 'carrier-contested';
-	const sharedCarrierId = 'carrier-shared';
-	const deletedCarrierId = 'carrier-deleted';
-	const missingCarrierId = 'carrier-missing';
-	// Listed only by the deleted warehouse.
-	const deletedWarehouseCarrierId = 'carrier-of-deleted-warehouse';
+	// Registered by warehouse-1 (its owner) and listed in its usedCarriersIds.
+	const ownCarrierId = '5f1e2d3c4b5a69788796a501';
+	// Registered by warehouse-2.
+	const otherCarrierId = '5f1e2d3c4b5a69788796a502';
+	// Registered by warehouse-1, but warehouse-2 lists it too (for example a
+	// warehouse that registered itself with a victim's carrier in
+	// usedCarriersIds).
+	const contestedCarrierId = '5f1e2d3c4b5a69788796a503';
+	const sharedCarrierId = '5f1e2d3c4b5a69788796a504';
+	const deletedCarrierId = '5f1e2d3c4b5a69788796a505';
+	const missingCarrierId = '5f1e2d3c4b5a69788796a506';
+	// Registered by the deleted warehouse and listed only by it.
+	const deletedWarehouseCarrierId = '5f1e2d3c4b5a69788796a507';
 
 	// Assigned to warehouse-1 by an admin (carriersIds), not added by it.
 	const assignedCarrierId = 'carrier-assigned';
 	// warehouse-2 lists it in carriersIds, warehouse-1 in usedCarriersIds.
 	const contestedAssignedCarrierId = 'carrier-contested-assigned';
-	// Listed only by warehouse-unrestricted, which has no restricted carriers.
-	const unrestrictedCarrierId = 'carrier-of-unrestricted-warehouse';
+	// Registered by warehouse-unrestricted, which has no restricted carriers.
+	const unrestrictedCarrierId = '5f1e2d3c4b5a69788796a508';
+
+	// Claimed (T-3025): warehouse-1 only lists them in its usedCarriersIds and
+	// no other warehouse lists them. An admin registered the first (no
+	// owner); warehouse-2 registered the second and no longer lists it.
+	const claimedCarrierId = '5f1e2d3c4b5a69788796a509';
+	const claimedOwnedByOtherCarrierId = '5f1e2d3c4b5a69788796a50a';
 
 	const warehouses: {
 		[id: string]: {
@@ -73,6 +82,8 @@ describe('WarehousesCarriersService.updatePassword', () => {
 				sharedCarrierId,
 				deletedCarrierId,
 				missingCarrierId,
+				claimedCarrierId,
+				claimedOwnedByOtherCarrierId,
 			],
 		},
 		'warehouse-2': {
@@ -107,37 +118,45 @@ describe('WarehousesCarriersService.updatePassword', () => {
 			id: string;
 			isDeleted: boolean;
 			isSharedCarrier: boolean;
+			// the warehouse whose login registered it (T-3025)
+			ownerWarehouseId?: string;
 		};
 	} = {
 		[ownCarrierId]: {
 			id: ownCarrierId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-1',
 		},
 		[otherCarrierId]: {
 			id: otherCarrierId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-2',
 		},
 		[contestedCarrierId]: {
 			id: contestedCarrierId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-1',
 		},
 		[sharedCarrierId]: {
 			id: sharedCarrierId,
 			isDeleted: false,
 			isSharedCarrier: true,
+			ownerWarehouseId: 'warehouse-1',
 		},
 		[deletedCarrierId]: {
 			id: deletedCarrierId,
 			isDeleted: true,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-1',
 		},
 		[deletedWarehouseCarrierId]: {
 			id: deletedWarehouseCarrierId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-deleted',
 		},
 		[assignedCarrierId]: {
 			id: assignedCarrierId,
@@ -153,6 +172,18 @@ describe('WarehousesCarriersService.updatePassword', () => {
 			id: unrestrictedCarrierId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-unrestricted',
+		},
+		[claimedCarrierId]: {
+			id: claimedCarrierId,
+			isDeleted: false,
+			isSharedCarrier: false,
+		},
+		[claimedOwnedByOtherCarrierId]: {
+			id: claimedOwnedByOtherCarrierId,
+			isDeleted: false,
+			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-2',
 		},
 	};
 
@@ -328,6 +359,7 @@ describe('WarehousesCarriersService.updatePassword', () => {
 			id: victimId,
 			isDeleted: false,
 			isSharedCarrier: false,
+			ownerWarehouseId: 'warehouse-victim',
 		};
 		carriersService.getCurrent.mockImplementation(
 			async (id: string) => carriers[String(id).toLowerCase()] || null
@@ -352,6 +384,15 @@ describe('WarehousesCarriersService.updatePassword', () => {
 			sign({ id: 'warehouse-unrestricted', role: 'warehouse' }),
 			unrestrictedCarrierId
 		);
+	});
+
+	// T-3025: a warehouse writes its own usedCarriersIds (warehouse.save, the
+	// merchant app's "existing carriers"), so listing a carrier no other
+	// warehouse lists used to make it the warehouse's own: it could set the
+	// password and take over the carrier's login and orders.
+	it('refuses a carrier the warehouse only lists in usedCarriersIds, without owning it', async () => {
+		await expectRefused(warehouse1Token, claimedCarrierId);
+		await expectRefused(warehouse1Token, claimedOwnedByOtherCarrierId);
 	});
 
 	it("saves the password for the warehouse's own carrier", async () => {
@@ -395,23 +436,53 @@ describe('WarehousesCarriersService.updatePassword', () => {
 
 /**
  * The store-ownership check updatePassword shares with the GraphQL
- * updateCarrier and updateCarrierStatus of a store login (T-3002).
+ * updateCarrier, updateCarrierStatus, removeCarrier and removeCarriersByIds
+ * of a store login (T-3002, T-3012). A store's own carrier is one an admin
+ * assigned to it (carriersIds) or one its login registered (the carrier's
+ * ownerWarehouseId). The store writes its usedCarriersIds itself, so being
+ * listed there makes no carrier its own (T-3025).
  */
 describe('WarehousesCarriersService.getOwnCarrier', () => {
-	const own = { id: 'carrier-own', isDeleted: false, isSharedCarrier: false };
+	// registered by the login of warehouse-1
+	const own = {
+		id: '5f1e2d3c4b5a69788796a5c1',
+		isDeleted: false,
+		isSharedCarrier: false,
+		ownerWarehouseId: 'warehouse-1',
+	};
 	const shared = {
-		id: 'carrier-shared',
+		id: '5f1e2d3c4b5a69788796a5c2',
 		isDeleted: false,
 		isSharedCarrier: true,
+		ownerWarehouseId: 'warehouse-1',
 	};
 	const removed = {
-		id: 'carrier-removed',
+		id: '5f1e2d3c4b5a69788796a5c3',
 		isDeleted: true,
 		isSharedCarrier: false,
+		ownerWarehouseId: 'warehouse-1',
+	};
+	// registered by an admin: no owner
+	const unowned = {
+		id: '5f1e2d3c4b5a69788796a5c4',
+		isDeleted: false,
+		isSharedCarrier: false,
+	};
+	// registered by the login of warehouse-2
+	const othersOwn = {
+		id: '5f1e2d3c4b5a69788796a5c5',
+		isDeleted: false,
+		isSharedCarrier: false,
+		ownerWarehouseId: 'warehouse-2',
 	};
 	const victimId = '5f1e2d3c4b5a69788796a5b4';
-	const victim = { id: victimId, isDeleted: false, isSharedCarrier: false };
-	const carriers = [own, shared, removed, victim];
+	const victim = {
+		id: victimId,
+		isDeleted: false,
+		isSharedCarrier: false,
+		ownerWarehouseId: 'warehouse-victim',
+	};
+	const carriers = [own, shared, removed, unowned, othersOwn, victim];
 
 	const store = (fields: Record<string, unknown> = {}) => ({
 		id: 'warehouse-1',
@@ -448,19 +519,28 @@ describe('WarehousesCarriersService.getOwnCarrier', () => {
 		return { service, count };
 	};
 
-	it('finds a carrier the store lists in usedCarriersIds or carriersIds', async () => {
-		for (const fields of [
-			{ usedCarriersIds: [own.id] },
-			{ carriersIds: [own.id] },
-		]) {
-			const { service, count } = serviceFor(store(fields));
+	it('finds a carrier the store registered (also when it lists it in usedCarriersIds) or an admin assigned to it (carriersIds)', async () => {
+		const cases: [ReturnType<typeof store>, { id: string }][] = [
+			// as the merchant app's "add a new carrier" leaves it
+			[store({ usedCarriersIds: [own.id] }), own],
+			[store(), own],
+			[store({ carriersIds: [unowned.id] }), unowned],
+			[store({ carriersIds: [own.id] }), own],
+		];
 
-			await expect(
-				service.getOwnCarrier('warehouse-1', own.id)
-			).resolves.toBe(own);
+		for (const [warehouse, carrier] of cases) {
+			const { service, count } = serviceFor(warehouse);
+
+			expect([
+				warehouse,
+				await service.getOwnCarrier('warehouse-1', carrier.id),
+			]).toEqual([warehouse, carrier]);
 			expect(count).toHaveBeenCalledWith({
 				_id: { $ne: 'warehouse-1' },
-				$or: [{ carriersIds: own.id }, { usedCarriersIds: own.id }],
+				$or: [
+					{ carriersIds: carrier.id },
+					{ usedCarriersIds: carrier.id },
+				],
 				isDeleted: { $ne: true },
 			});
 		}
@@ -479,8 +559,7 @@ describe('WarehousesCarriersService.getOwnCarrier', () => {
 			// no store, or a deleted one
 			[null, 0, own.id],
 			[store({ usedCarriersIds: [own.id], isDeleted: true }), 0, own.id],
-			// not listed, or listed without restricted carriers
-			[store(), 0, own.id],
+			// without restricted carriers
 			[
 				store({
 					usedCarriersIds: [own.id],
@@ -489,24 +568,41 @@ describe('WarehousesCarriersService.getOwnCarrier', () => {
 				0,
 				own.id,
 			],
+			// claimed (T-3025): listed in usedCarriersIds only, which the
+			// store writes itself, and registered by an admin or another store
+			[store({ usedCarriersIds: [unowned.id] }), 0, unowned.id],
+			[store({ usedCarriersIds: [othersOwn.id] }), 0, othersOwn.id],
+			// not listed and not registered by this store
+			[store(), 0, unowned.id],
+			[store(), 0, othersOwn.id],
 			// another store (not deleted) lists it too
 			[store({ usedCarriersIds: [own.id] }), 1, own.id],
+			[store({ carriersIds: [unowned.id] }), 1, unowned.id],
 			// removed, or missing
 			[store({ usedCarriersIds: [removed.id] }), 0, removed.id],
 			[
-				store({ usedCarriersIds: ['carrier-missing'] }),
+				store({ carriersIds: ['carrier-missing'] }),
 				0,
 				'carrier-missing',
 			],
-			// an upper-case spelling of another store's carrier id
+			[store(), 0, '5f1e2d3c4b5a69788796a5ff'],
+			// an upper-case spelling of a carrier id: of another store's
+			// carrier, or of its own, which would hide another store's listing
 			[
 				store({ usedCarriersIds: [victimId.toUpperCase()] }),
 				0,
 				victimId.toUpperCase(),
 			],
+			[
+				store({ carriersIds: [victimId.toUpperCase()] }),
+				0,
+				victimId.toUpperCase(),
+			],
+			[store(), 0, own.id.toUpperCase()],
 			// not a plain id
 			[store({ usedCarriersIds: [own.id] }), 0, [own.id]],
 			[store({ usedCarriersIds: [own.id] }), 0, { $ne: null }],
+			[store(), 0, 'carrier-unknown'],
 		];
 
 		for (const [warehouse, others, carrierId] of cases) {
