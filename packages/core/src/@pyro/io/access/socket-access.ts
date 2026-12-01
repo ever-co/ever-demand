@@ -46,8 +46,9 @@ const storeManager = {
 };
 const carrier = { roles: ['admin', 'carrier'] as any };
 /**
- * a carrier login on its own orders only: the first argument (`carrierId`)
- * must be its id; admins on every carrier of the tenant
+ * a carrier login on its own record and orders only: the first argument
+ * (`carrierId`, or `id` of carrier.updateById) must be its id; admins on
+ * every carrier of the tenant
  */
 const ownCarrier = {
 	roles: ['admin', 'carrier'] as any,
@@ -74,11 +75,13 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'carrier.getAllActive': staffApps,
 	'carrier.register': storeManager,
 	'carrier.login': 'platform',
-	'carrier.updateStatus': staffApps,
-	'carrier.updateActivity': staffApps,
-	'carrier.updateEmail': staffApps,
-	'carrier.updateGeoLocation': staffApps,
-	'carrier.updateById': staffApps,
+	// the carrier app sets its own status and location; stores edit their
+	// carriers with the GraphQL updateCarrier (the merchant app)
+	'carrier.updateStatus': ownCarrier,
+	'carrier.updateActivity': ownCarrier,
+	'carrier.updateEmail': ownCarrier,
+	'carrier.updateGeoLocation': ownCarrier,
+	'carrier.updateById': ownCarrier,
 
 	// devices of the shops
 	'device.get': 'public',
