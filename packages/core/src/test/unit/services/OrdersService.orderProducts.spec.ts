@@ -286,6 +286,53 @@ describe('OrdersService order product changes', () => {
 			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
 			expect(update).not.toHaveBeenCalled();
 		});
+
+		it('a sold count lower than the removed line still puts the line back into stock and returns the saved order', async () => {
+			// e.g. a seeded order, or a sold-count raise that was only logged
+			const low = new Error(
+				'Request to decrease count of more products than available'
+			);
+			stock.decreaseSoldCount.mockRejectedValue(low);
+
+			const order = await service.removeProducts(ORDER_ID, ['p1']);
+
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(order.products).toHaveLength(1);
+			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 3);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{ warehouseId: STORE_ID, productId: 'p1', count: 3, err: low },
+				expect.any(String)
+			);
+		});
+
+		it('a line that cannot be put back into stock is logged, and the other lines still go back', async () => {
+			const removed = new Error('Cannot find product');
+			stock.increaseCount.mockImplementation(
+				async (_store, productId) => {
+					if (productId === 'p1') {
+						throw removed;
+					}
+				}
+			);
+
+			const order = await service.removeProducts(ORDER_ID, ['p1', 'p2']);
+
+			expect(order.products).toHaveLength(0);
+			expect(stock.increaseCount.mock.calls).toEqual([
+				[STORE_ID, 'p1', 3],
+				[STORE_ID, 'p2', 1],
+			]);
+			expect(stock.decreaseSoldCount).toHaveBeenCalledTimes(2);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{
+					warehouseId: STORE_ID,
+					productId: 'p1',
+					count: 3,
+					err: removed,
+				},
+				expect.any(String)
+			);
+		});
 	});
 
 	describe('decreaseOrderProducts', () => {
@@ -447,6 +494,29 @@ describe('OrdersService order product changes', () => {
 			expect(stock.increaseCount).not.toHaveBeenCalled();
 			expect(stock.decreaseSoldCount).not.toHaveBeenCalled();
 			expect(update).not.toHaveBeenCalled();
+		});
+
+		it('a sold count lower than the decrease still puts the items back into stock and returns the saved order', async () => {
+			const low = new Error(
+				'Request to decrease count of more products than available'
+			);
+			stock.decreaseSoldCount.mockRejectedValue(low);
+
+			const order = await service.decreaseOrderProducts(
+				ORDER_ID,
+				[{ productId: 'p1', count: 2 }],
+				STORE_ID
+			);
+
+			// saved once, and not reported as failed: a retry would lower
+			// the count again
+			expect(updateIfMatches).toHaveBeenCalledTimes(1);
+			expect(order.products[0].count).toBe(1);
+			expect(stock.increaseCount).toHaveBeenCalledWith(STORE_ID, 'p1', 2);
+			expect((service as any).log.error).toHaveBeenCalledWith(
+				{ warehouseId: STORE_ID, productId: 'p1', count: 2, err: low },
+				expect.any(String)
+			);
 		});
 	});
 

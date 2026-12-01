@@ -729,4 +729,54 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 		}
 		await expectOrdersMatchStock(warehouseId, initial);
 	});
+
+	it('order.removeProducts and decreaseOrderProducts put the stock back even when the sold count is lower than the line', async () => {
+		const { warehouseId, first, second } = await storeWithPlenty();
+		const staff = new PyroClient({ token: await defaultAdminToken() });
+
+		try {
+			const order = await shops[0].call<{ _id: string }>(
+				'warehouse-orders',
+				'create',
+				{
+					warehouseId,
+					userId: customerIds[0],
+					products: [
+						{ productId: first, count: 3 },
+						{ productId: second, count: 2 },
+					],
+				}
+			);
+
+			// the sold counts lag behind the order (a seeded order, or a
+			// sold-count raise that failed and was only logged)
+			await mongo
+				.db(DB_NAME)
+				.collection('warehouses')
+				.updateOne(
+					{ _id: new ObjectId(warehouseId) },
+					{ $set: { 'products.$[].soldCount': 0 } }
+				);
+
+			await staff.call(
+				'order',
+				'decreaseOrderProducts',
+				order._id,
+				[{ productId: first, count: 2 }],
+				warehouseId
+			);
+			await staff.call('order', 'removeProducts', order._id, [second]);
+
+			expect((await savedLines(order._id)).lines).toEqual([
+				`${first} x 1`,
+			]);
+			// the order holds 1 x first: every other item is back in stock
+			expect(await storeCounts(warehouseId)).toMatchObject({
+				[first]: { count: 99, soldCount: 0 },
+				[second]: { count: 50, soldCount: 0 },
+			});
+		} finally {
+			staff.close();
+		}
+	});
 });

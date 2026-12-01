@@ -1463,19 +1463,13 @@ export class OrdersService extends DBService<Order>
 			);
 		}
 
-		for (const [productId, { count }] of decreases) {
-			await this.warehousesProductsService.decreaseSoldCount(
-				order.warehouseId,
+		await this._restockSavedOrderLines(
+			order.warehouseId,
+			[...decreases].map(([productId, { count }]) => ({
 				productId,
-				count
-			);
-
-			await this.warehousesProductsService.increaseCount(
-				order.warehouseId,
-				productId,
-				count
-			);
-		}
+				count,
+			}))
+		);
 
 		return updatedOrder;
 	}
@@ -1522,21 +1516,13 @@ export class OrdersService extends DBService<Order>
 		// The removed lines go back into stock (and their sold counts down)
 		// only once the order no longer holds them, so a refused call leaves
 		// the stock unchanged
-		await Promise.all(removedProducts.map(async (orderProduct) => {
-			const productId = orderProduct.product.id;
-
-			await this.warehousesProductsService.decreaseSoldCount(
-				order.warehouseId,
-				productId,
-				orderProduct.count
-			);
-
-			await this.warehousesProductsService.increaseCount(
-				order.warehouseId,
-				productId,
-				orderProduct.count
-			);
-		}));
+		await this._restockSavedOrderLines(
+			order.warehouseId,
+			removedProducts.map((orderProduct: OrderProduct) => ({
+				productId: orderProduct.product.id,
+				count: orderProduct.count,
+			}))
+		);
 
 		return updatedOrder;
 	}
@@ -1962,6 +1948,49 @@ export class OrdersService extends DBService<Order>
 		});
 
 		return order;
+	}
+
+	/**
+	 * Puts the lines an order edit took out of the saved order back into
+	 * stock, then lowers their sold counts. The order is saved by then, so
+	 * this never throws: a throw would report a saved edit as failed, and a
+	 * retry of decreaseOrderProducts would lower the counts again. A line
+	 * whose stock or sold count cannot be written is logged, and the other
+	 * lines are still written. The stock goes first, as in cancel: a sold
+	 * count is only a statistic and can be lower than the line (its raise
+	 * is only logged when it fails), and it must not keep the stock out.
+	 */
+	private async _restockSavedOrderLines(
+		warehouseId: string,
+		lines: OrderStockLine[]
+	): Promise<void> {
+		await putOrderStockBack(
+			this.warehousesProductsService,
+			this.log,
+			warehouseId,
+			lines
+		);
+
+		const results = await Promise.allSettled(
+			lines.map(async ({ productId, count }) =>
+				this.warehousesProductsService.decreaseSoldCount(
+					warehouseId,
+					productId,
+					count
+				)
+			)
+		);
+
+		results.forEach((result, i) => {
+			if (result.status === 'rejected') {
+				const { productId, count } = lines[i];
+
+				this.log.error(
+					{ warehouseId, productId, count, err: result.reason },
+					'Order could not lower the sold count of a product'
+				);
+			}
+		});
 	}
 
 	private async _throwIfNotExists(orderId: string): Promise<void> {
