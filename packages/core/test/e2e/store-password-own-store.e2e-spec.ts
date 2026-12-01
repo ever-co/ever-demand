@@ -169,6 +169,7 @@ describe('updatePassword: own store only, wrong current passwords throttled', ()
 						email,
 						firstName: 'Ada',
 						lastName: 'Lovelace',
+						apartment: '3',
 						geoLocation: geoLocation(),
 					},
 					password: 'customer-password',

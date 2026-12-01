@@ -189,6 +189,8 @@ const carrierRecordOps = [
 const carrierOwnRecordOps = carrierRecordOps.filter(
 	(op) => op !== 'updateCarrier',
 );
+/** a store login on its own store record (the `id` argument) (T-3043) */
+const storeOwnRecordOps = ['updateWarehousePassword'];
 
 describe("store product writes: a store's own store only (T-2963)", () => {
 	const t = '0000000000000000000000aa';
@@ -262,7 +264,7 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 			([, access]) => typeof access === 'object' && access.ownRecord,
 		);
 		expect(own.map(([op]) => op).sort()).toEqual(
-			[...ops, ...carrierOwnRecordOps].sort(),
+			[...ops, ...carrierOwnRecordOps, ...storeOwnRecordOps].sort(),
 		);
 
 		for (const [op, access] of own) {
