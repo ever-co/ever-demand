@@ -54,8 +54,10 @@ import {
 	assertOrderProductsCanChange,
 	assertWarehouseStatusTransition,
 	cancellableOrderFilter,
+	carrierStatusReadFilter,
 	notCancelledOrderFilter,
 	productsCanChangeOrderFilter,
+	warehouseStatusReadFilter,
 } from './orderStatusTransitions';
 import { orderCompletionFilters } from './orderCompletionFilters';
 import { findOrderProductForComment } from './orderProductComment';
@@ -130,6 +132,19 @@ function assertOwnCarrierOrder(order: Order): void {
 function orderHasNoCarrierError(orderId: string): Error {
 	return new Error(
 		`Order ${orderId} has no carrier, so its carrier status can not change!`
+	);
+}
+
+/**
+ * Another call (a retry, a double tap, the carrier and an admin) changed the
+ * status after this call read it and checked its transition against it.
+ */
+function statusChangedMeanwhileError(
+	orderId: string,
+	status: 'carrier' | 'store'
+): Error {
+	return new Error(
+		`Order ${orderId} changed its ${status} status meanwhile, so its ${status} status did not change!`
 	);
 }
 
@@ -308,24 +323,45 @@ export class OrdersService extends DBService<Order>
 				updateObj.deliveryTimeEstimate = 0;
 			}
 
-			// Matches nothing when a cancel, a cancelDelivery or another
-			// carrier landed after the checks above
+			// Matches nothing when a cancel, a cancelDelivery, another
+			// carrier or another status change landed after the checks above
 			const order = await this._updateIfMatches(
 				orderId,
-				{ ...notCancelledOrderFilter, carrier: carrierId },
+				{
+					...notCancelledOrderFilter,
+					carrier: carrierId,
+					...carrierStatusReadFilter(currentStatus),
+				},
 				updateObj
 			);
 
 			if (order == null) {
 				const latest = await this.getCurrent(orderId);
 
-				throw latest?.isCancelled
-					? orderIsCancelledError(orderId)
-					: new Error(
-							`Order ${orderId} now has another carrier or none, so its carrier status did not change!`
-					  );
+				if (latest?.isCancelled) {
+					throw orderIsCancelledError(orderId);
+				}
+
+				if (latest == null || latest.carrierId !== carrierId) {
+					throw new Error(
+						`Order ${orderId} now has another carrier or none, so its carrier status did not change!`
+					);
+				}
+
+				if (
+					(latest.carrierStatus ?? OrderCarrierStatus.NoCarrier) ===
+					status
+				) {
+					// another call wrote this status after the read: the
+					// order is where this call takes it, and that call
+					// counted the delivery
+					return latest;
+				}
+
+				throw statusChangedMeanwhileError(orderId, 'carrier');
 			}
 
+			// only the call whose write matched counts the delivery
 			if (status === OrderCarrierStatus.DeliveryCompleted) {
 				await this.carriersService.increaseNumberOfDeliveries(
 					carrierId,
@@ -377,15 +413,34 @@ export class OrdersService extends DBService<Order>
 			updateObj.finishedProcessingTime = Date.now();
 		}
 
-		// Matches nothing when a cancel landed after the check above
+		// Matches nothing when a cancel or another status change landed
+		// after the checks above
 		const order = await this._updateIfMatches(
 			orderId,
-			notCancelledOrderFilter,
+			{
+				...notCancelledOrderFilter,
+				...warehouseStatusReadFilter(currentStatus),
+			},
 			updateObj
 		);
 
 		if (order == null) {
-			throw orderIsCancelledError(orderId);
+			const latest = await this.getCurrent(orderId);
+
+			if (latest == null || latest.isCancelled) {
+				throw orderIsCancelledError(orderId);
+			}
+
+			if (
+				(latest.warehouseStatus ?? OrderWarehouseStatus.NoStatus) ===
+				status
+			) {
+				// another call wrote this status after the read: the order
+				// is where this call takes it
+				return latest;
+			}
+
+			throw statusChangedMeanwhileError(orderId, 'store');
 		}
 
 		return order;

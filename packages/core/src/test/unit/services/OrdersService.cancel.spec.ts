@@ -274,8 +274,14 @@ describe('OrdersService writes on cancelled orders', () => {
 			expect(order.isPaid).toBe(true);
 			expect(update).not.toHaveBeenCalled();
 			expect(model.findOneAndUpdate).toHaveBeenCalledWith(
-				// and keeps its carrier: a cancelDelivery in between matches nothing
-				{ _id: ORDER_ID, isCancelled: { $ne: true }, carrier: 'c1' },
+				// and keeps its carrier and the status it read: a cancelDelivery
+				// or another status change in between matches nothing
+				{
+					_id: ORDER_ID,
+					isCancelled: { $ne: true },
+					carrier: 'c1',
+					carrierStatus: OrderCarrierStatus.CarrierStartDelivery,
+				},
 				expect.objectContaining({
 					carrierStatus: OrderCarrierStatus.DeliveryCompleted,
 					isPaid: true,
@@ -539,7 +545,13 @@ describe('OrdersService writes on cancelled orders', () => {
 			expect(order.isPaid).toBe(true);
 			expect(update).not.toHaveBeenCalled();
 			expect(model.findOneAndUpdate).toHaveBeenCalledWith(
-				{ _id: ORDER_ID, isCancelled: { $ne: true } },
+				// and keeps the status it read: another status change in
+				// between matches nothing
+				{
+					_id: ORDER_ID,
+					isCancelled: { $ne: true },
+					warehouseStatus: OrderWarehouseStatus.PackagingFinished,
+				},
 				expect.objectContaining({
 					warehouseStatus: OrderWarehouseStatus.GivenToCustomer,
 					isPaid: true,

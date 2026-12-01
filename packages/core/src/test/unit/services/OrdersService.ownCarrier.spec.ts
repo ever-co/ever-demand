@@ -333,6 +333,7 @@ describe("OrdersService.updateCarrierStatus: a carrier login and another carrier
 					_id: ORDER_ID,
 					isCancelled: { $ne: true },
 					carrier: CARRIER_A,
+					carrierStatus: OrderCarrierStatus.CarrierStartDelivery,
 				},
 				expect.objectContaining({
 					carrierStatus: OrderCarrierStatus.DeliveryCompleted,
