@@ -1,8 +1,11 @@
 /**
- * Upper bound for one stock or sold-count change of a store product. It only
- * exists to reject absurd values; ordinary changes are far below it.
+ * Upper bound for one stock or sold-count change of a store product: the
+ * largest whole number a counter holds exactly. It is deliberately not lower:
+ * a cancelled order puts a whole order line back into stock, and a line grows
+ * with every `addProducts` call (each is capped, their sum is not), so a
+ * lower bound could refuse the restock of a large order and lose its stock.
  */
-export const MAX_STOCK_CHANGE = 1000000;
+export const MAX_STOCK_CHANGE = Number.MAX_SAFE_INTEGER;
 
 /**
  * The quantity of a stock or sold-count change comes straight from a socket
