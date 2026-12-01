@@ -222,6 +222,83 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 	});
 });
 
+/**
+ * warehouse.updatePassword checks the current password, then sets a new one:
+ * store A's login must not try passwords on store B (T-3043). Admins change
+ * every store's (the admin app's store page).
+ */
+describe("warehouse.updatePassword: a store's own password only (T-3043)", () => {
+	const key = 'warehouse.updatePassword';
+	const t = '0000000000000000000000aa';
+	const password = { current: 'guess', new: 'taken-over' };
+	const storeA = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+
+	it('limits a store login to the store id in the first argument', () => {
+		expect(SOCKET_ACCESS[key]).toEqual({
+			roles: ['admin', 'warehouse'],
+			ownRecord: { roles: ['warehouse'], arg: 0 },
+		});
+	});
+
+	it("lets a store login change its own password, never another store's", () => {
+		const access = SOCKET_ACCESS[key];
+
+		expect(isAllowed(access, storeA, ['storeA', password])).toBe(true);
+		expect(isAllowed(access, storeA, ['storeB', password])).toBe(false);
+		// no store id, or one that is not a plain id
+		expect(isAllowed(access, storeA)).toBe(false);
+		expect(isAllowed(access, storeA, [['storeA'], password])).toBe(false);
+	});
+
+	it('lets admins (any tenant role) change every store password, and no carrier or anonymous socket', () => {
+		const access = SOCKET_ACCESS[key];
+
+		expect(isAllowed(access, staff, ['storeB', password])).toBe(true);
+		expect(
+			isAllowed(
+				access,
+				{ tenantId: t, actor: { id: 'storeA', role: 'carrier' } },
+				['storeA', password],
+			),
+		).toBe(false);
+		expect(isAllowed(access, { tenantId: t }, ['storeA', password])).toBe(
+			false,
+		);
+	});
+
+	it('reads the store id from the first argument of WarehousesService.updatePassword', () => {
+		const source = fs.readFileSync(
+			path.join(
+				__dirname,
+				'..',
+				'..',
+				'..',
+				'services',
+				'warehouses',
+				'WarehousesService.ts',
+			),
+			'utf8',
+		);
+
+		expect(
+			/@asyncListener\(\)\s*async\s+updatePassword\s*\(\s*(\w+)\s*:\s*Warehouse\['id'\]\s*,/.exec(
+				source,
+			)?.[1],
+		).toBe('id');
+	});
+});
+
 describe("store order writes: a store's own orders only (T-2967)", () => {
 	const t = '0000000000000000000000aa';
 	const storeA = {

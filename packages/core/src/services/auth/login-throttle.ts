@@ -1,8 +1,9 @@
 /**
  * Slows password guessing: after MAX_FAILURES wrong passwords for one login
  * (role + username or email) within WINDOW_MS, that login is refused until
- * the window passes, without checking the password. Per process; a correct
- * password resets the count.
+ * the window passes, without checking the password. Wrong current passwords
+ * of one account's updatePassword count the same way, under their own key.
+ * Per process; a correct password resets the count.
  */
 export const LOGIN_MAX_FAILURES = 10;
 export const LOGIN_WINDOW_MS = 15 * 60_000;

@@ -90,19 +90,67 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 		await this._savePassword(id, password);
 	}
 
+	/**
+	 * Sets a new password when the current one is right. Wrong current
+	 * passwords count against the login throttle, per client address and
+	 * account, so this call cannot guess a password without limit (and take
+	 * the account over with the right guess). Every refusal is a
+	 * WrongPasswordError.
+	 */
 	async updatePassword(
 		id: T['id'],
 		password: { current: string; new: string }
 	): Promise<void> {
+		// strings only: bcrypt throws on anything else
+		if (
+			password == null ||
+			typeof password.current !== 'string' ||
+			typeof password.new !== 'string'
+		) {
+			throw new WrongPasswordError();
+		}
+
 		const entity = this.parse(
 			await this.Model.findById(id).select('+hash').lean().exec()
 		);
+
+		if (entity == null || typeof entity.hash !== 'string') {
+			throw new WrongPasswordError();
+		}
+
+		// the stored id, not the one sent: Mongo reads a hex id of either case
+		const throttleKey = this.throttleKey(`password:${entity.id}`);
+
+		if (loginThrottle.isBlocked(throttleKey)) {
+			throw new WrongPasswordError();
+		}
+
+		// counted before bcrypt answers, so guesses sent at once count too
+		loginThrottle.fail(throttleKey);
 
 		if (!(await bcrypt.compare(password.current, entity.hash))) {
 			throw new WrongPasswordError();
 		}
 
+		loginThrottle.reset(throttleKey);
+
 		await this._savePassword(id, password.new);
+	}
+
+	/**
+	 * The login throttle key of `subject` for this role: per client address,
+	 * so nobody can lock others out, and per tenant for the logins that are
+	 * per tenant (customers).
+	 */
+	private throttleKey(subject: string): string {
+		return [
+			this.role,
+			GLOBAL_LOGIN_ROLES.has(this.role)
+				? ''
+				: (TenantContext.tenantId() ?? ''),
+			TenantContext.current()?.clientIp ?? '',
+			subject,
+		].join('|');
 	}
 
 	async _savePassword(id: T['id'], password: string) {
@@ -127,14 +175,9 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 
 		const isGlobal = GLOBAL_LOGIN_ROLES.has(this.role);
 		const requestTenantId = TenantContext.tenantId();
-		// per client address, so nobody can lock others out of a login, and per
-		// tenant for the logins that are per tenant (customers)
-		const throttleKey = [
-			this.role,
-			isGlobal ? '' : (requestTenantId ?? ''),
-			TenantContext.current()?.clientIp ?? '',
+		const throttleKey = this.throttleKey(
 			Object.values(findObj).join(':').toLowerCase(),
-		].join('|');
+		);
 
 		if (loginThrottle.isBlocked(throttleKey)) {
 			return null;

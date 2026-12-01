@@ -134,6 +134,53 @@ describe("a store login and another store's products over GraphQL (T-2963)", () 
 });
 
 /**
+ * updateWarehousePassword checks the current password, then sets a new one.
+ * A store login may call it for its own store only: store A could loop over
+ * store B's id with guessed passwords and take store B's login over. Admins
+ * keep it on every store (the admin app's store page changes it) (T-3043).
+ */
+describe("a store login and another store's password over GraphQL (T-3043)", () => {
+	const password = { current: 'guess', new: 'taken-over' };
+	const storeB: TenantCtx = {
+		tenantId: TENANT,
+		actor: { id: STORE_B, role: 'warehouse' },
+	};
+
+	it("refuses store A's login on store B's id", () => {
+		expect(() =>
+			canActivate(storeA, 'updateWarehousePassword', {
+				id: STORE_B,
+				password,
+			}),
+		).toThrow(
+			new ForbiddenException('Not allowed: updateWarehousePassword'),
+		);
+	});
+
+	it('refuses a store login when the store id is missing or not a plain id', () => {
+		expect(() =>
+			canActivate(storeA, 'updateWarehousePassword', { password }),
+		).toThrow(ForbiddenException);
+		expect(() =>
+			canActivate(storeA, 'updateWarehousePassword', {
+				id: [STORE_A],
+				password,
+			}),
+		).toThrow(ForbiddenException);
+	});
+
+	it.each([
+		['store A, its own id', storeA, STORE_A],
+		['store B, its own id', storeB, STORE_B],
+		['an admin, any store of the tenant', staffAdmin, STORE_B],
+	] as [string, TenantCtx, string][])('lets %s through', (_who, ctx, id) => {
+		expect(
+			canActivate(ctx, 'updateWarehousePassword', { id, password }),
+		).toBe(true);
+	});
+});
+
+/**
  * updateOrderWarehouseStatus names the order, not its store: the guard lets
  * the store roles in, and OrdersService compares the store of the order with
  * the login (T-2967).
