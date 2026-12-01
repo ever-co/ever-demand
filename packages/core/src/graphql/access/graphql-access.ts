@@ -62,6 +62,18 @@ const storeManager = {
 };
 const carrier = { roles: ['admin', 'carrier'] as ActorRole[] };
 const staffApps = { roles: ['admin', 'warehouse', 'carrier'] as ActorRole[] };
+/** a carrier login on its own record only (the `id` argument) */
+const ownCarrierRecord = {
+	roles: ['carrier'] as ActorRole[],
+	arg: 'id',
+};
+/** admins on every carrier; a carrier login on its own record only */
+const ownCarrier = { ...carrier, ownRecord: ownCarrierRecord };
+/**
+ * admins, and stores (the merchant app edits carriers), on every carrier; a
+ * carrier login on its own record only
+ */
+const staffAppsOwnCarrier = { ...staffApps, ownRecord: ownCarrierRecord };
 
 export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	// tenants, signup and billing (tenant.types.graphql)
@@ -100,10 +112,10 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	registerCarrier: storeManager,
 	removeCarrier: storeManager,
 	removeCarriersByIds: storeManager,
-	updateCarrier: staffApps,
-	updateCarrierEmail: carrier,
-	updateCarrierPassword: carrier,
-	updateCarrierStatus: staffApps,
+	updateCarrier: staffAppsOwnCarrier,
+	updateCarrierEmail: ownCarrier,
+	updateCarrierPassword: ownCarrier,
+	updateCarrierStatus: staffAppsOwnCarrier,
 	getCarrierCurrentOrder: staffApps,
 	getCarrierOrders: staffApps,
 	getCarrierOrdersHistory: staffApps,

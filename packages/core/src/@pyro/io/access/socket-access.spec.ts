@@ -426,6 +426,118 @@ describe("carrier order writes: a carrier's own orders only (T-2987)", () => {
 	});
 });
 
+describe("carrier record writes: a carrier's own record only (T-2996)", () => {
+	const t = '0000000000000000000000aa';
+	const carrierA = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'carrier' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+	const store = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'warehouse' as const },
+	};
+
+	/** carrier listeners that change the carrier they name */
+	const writes = [
+		'carrier.updateActivity',
+		'carrier.updateById',
+		'carrier.updateEmail',
+		'carrier.updateGeoLocation',
+		'carrier.updateStatus',
+	];
+
+	it('covers every carrier listener but the reads, the login and the registration', () => {
+		expect(
+			Object.keys(SOCKET_ACCESS)
+				.filter(
+					(key) =>
+						key.startsWith('carrier.') &&
+						![
+							'carrier.get',
+							'carrier.getAllActive',
+							'carrier.login',
+							'carrier.register',
+						].includes(key),
+				)
+				.sort(),
+		).toEqual(writes);
+	});
+
+	it("lets a carrier login change its own record, never another carrier's", () => {
+		for (const key of writes) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierA', { firstName: 'x' }]),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierB', { firstName: 'x' }]),
+			]).toEqual([key, false]);
+			// no carrier id, or one that is not a plain id
+			expect([key, isAllowed(access, carrierA)]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(access, carrierA, [['carrierA'], { firstName: 'x' }]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('lets admins (any tenant role) change every carrier of their tenant, and no store or anonymous socket', () => {
+		for (const key of writes) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], staff, ['carrierB', 2]),
+			]).toEqual([key, true]);
+			// stores edit their carriers with the GraphQL updateCarrier
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], store, ['carrierA', 2]),
+			]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], { tenantId: t }, ['carrierA', 2]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('reads the carrier id from the first argument of each listener', () => {
+		const source = fs.readFileSync(
+			path.join(
+				__dirname,
+				'..',
+				'..',
+				'..',
+				'services',
+				'carriers',
+				'CarriersService.ts',
+			),
+			'utf8',
+		);
+
+		for (const key of writes) {
+			const method = key.split('.')[1];
+			const firstParam = new RegExp(
+				`@asyncListener\\(\\)\\s*async\\s+${method}\\s*\\(\\s*(\\w+)\\s*:\\s*(?:Carrier\\['id'\\]|string)\\s*,`,
+			).exec(source)?.[1];
+
+			expect([key, firstParam]).toEqual([
+				key,
+				method === 'updateById' ? 'id' : 'carrierId',
+			]);
+		}
+	});
+});
+
 describe('invite.create', () => {
 	const tenantCtx = { tenantId: '0000000000000000000000aa' };
 	const adminCtx = {

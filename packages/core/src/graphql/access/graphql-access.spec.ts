@@ -174,6 +174,14 @@ describe('isAllowed', () => {
 	});
 });
 
+/** carrier mutations on the carrier record of their `id` argument (T-2996) */
+const carrierRecordOps = [
+	'updateCarrier',
+	'updateCarrierEmail',
+	'updateCarrierPassword',
+	'updateCarrierStatus',
+];
+
 describe("store product writes: a store's own store only (T-2963)", () => {
 	const t = '0000000000000000000000aa';
 	const storeA: TenantCtx = {
@@ -245,7 +253,9 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 		const own = Object.entries(GRAPHQL_ACCESS).filter(
 			([, access]) => typeof access === 'object' && access.ownRecord,
 		);
-		expect(own.map(([op]) => op).sort()).toEqual(ops);
+		expect(own.map(([op]) => op).sort()).toEqual(
+			[...ops, ...carrierRecordOps].sort(),
+		);
 
 		for (const [op, access] of own) {
 			const arg = (access as { ownRecord: { arg: string } }).ownRecord
@@ -259,6 +269,78 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 				new RegExp(`\\b${arg}\\s*:\\s*String!`).test(params ?? ''),
 			]).toEqual([op, true]);
 		}
+	});
+});
+
+describe("carrier record writes: a carrier's own record only (T-2996)", () => {
+	const t = '0000000000000000000000aa';
+	const carrierA: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'carrier' },
+	};
+	const staff: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'a', role: 'admin', tenantRole: 'staff' },
+	};
+	const store: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' },
+	};
+	const customer: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'user' },
+	};
+
+	it("lets a carrier login change its own record, never another carrier's", () => {
+		for (const op of carrierRecordOps) {
+			const access = GRAPHQL_ACCESS[op];
+
+			expect([
+				op,
+				isAllowed(access, carrierA, { id: 'carrierA' }),
+			]).toEqual([op, true]);
+			expect([
+				op,
+				isAllowed(access, carrierA, { id: 'carrierB' }),
+			]).toEqual([op, false]);
+			// no carrier id, one that is not a plain id, or another argument
+			expect([op, isAllowed(access, carrierA)]).toEqual([op, false]);
+			expect([
+				op,
+				isAllowed(access, carrierA, { id: ['carrierA'] }),
+			]).toEqual([op, false]);
+			expect([
+				op,
+				isAllowed(access, carrierA, { carrierId: 'carrierA' }),
+			]).toEqual([op, false]);
+		}
+	});
+
+	it('lets admins (any tenant role) change every carrier of their tenant, and no customer', () => {
+		for (const op of carrierRecordOps) {
+			expect([
+				op,
+				isAllowed(GRAPHQL_ACCESS[op], staff, { id: 'carrierB' }),
+			]).toEqual([op, true]);
+			expect([
+				op,
+				isAllowed(GRAPHQL_ACCESS[op], customer, { id: 'carrierA' }),
+			]).toEqual([op, false]);
+		}
+	});
+
+	it('keeps the store access of today: updateCarrier and updateCarrierStatus (the merchant app), not the email or password', () => {
+		expect(
+			carrierRecordOps.map((op) => [
+				op,
+				isAllowed(GRAPHQL_ACCESS[op], store, { id: 'carrierB' }),
+			]),
+		).toEqual([
+			['updateCarrier', true],
+			['updateCarrierEmail', false],
+			['updateCarrierPassword', false],
+			['updateCarrierStatus', true],
+		]);
 	});
 });
 

@@ -75,11 +75,8 @@ export class CarrierResolver {
 	}
 
 	@Mutation('updateCarrierEmail')
-	async updateCarrierEmail(
-		_,
-		{ carrierId, email }: { carrierId: string; email: string }
-	) {
-		return this._carriersService.updateEmail(carrierId, email);
+	async updateCarrierEmail(_, { id, email }: { id: string; email: string }) {
+		return this._carriersService.updateEmail(id, email);
 	}
 
 	@Mutation('registerCarrier')
