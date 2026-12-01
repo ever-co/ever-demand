@@ -112,6 +112,9 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getCarriers: store,
 	getCountOfCarriers: store,
 	registerCarrier: storeManager,
+	// a store login removes its own carriers only, which CarrierResolver
+	// checks with WarehousesCarriersService.getOwnCarrier (the guard cannot
+	// see a store's carriers); admins (owner, admin) every carrier (T-3012)
 	removeCarrier: storeManager,
 	removeCarriersByIds: storeManager,
 	// admins and stores (the merchant app), not carrier logins: it writes
