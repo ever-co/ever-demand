@@ -33,6 +33,7 @@ jest.mock('../../../env', () => ({
 import { AuthService } from '../../../services/auth/AuthService';
 import { LOGIN_MAX_FAILURES } from '../../../services/auth/login-throttle';
 import { TenantContext } from '../../../tenant/tenant-context';
+import { tenantDirectory } from '../../../tenant/tenant-directory';
 
 const TENANT = '0000000000000000000000aa';
 const compare = bcrypt.compare as unknown as jest.Mock;
@@ -62,6 +63,8 @@ describe.each(['warehouse', 'user'])(
 	(role) => {
 		let records: Map<string, { _id: string; hash?: string }>;
 		let findByIdAndUpdate: jest.Mock;
+		/** the account a login finds (Model.findOne) */
+		let ownLogin: Record<string, unknown> | null;
 		let service: AuthService<any>;
 		let seq = 0;
 
@@ -133,6 +136,11 @@ describe.each(['warehouse', 'user'])(
 						}),
 					})),
 					findByIdAndUpdate,
+					findOne: jest.fn(() => ({
+						select: () => ({
+							lean: () => ({ exec: async () => ownLogin }),
+						}),
+					})),
 				},
 			});
 		});
@@ -204,6 +212,46 @@ describe.each(['warehouse', 'user'])(
 				}),
 			).rejects.toBeInstanceOf(WrongPasswordError);
 			expect(records.get(id)!.hash).toBe('hashed:right');
+		});
+
+		it("does not let a login named after the account's count reset it", async () => {
+			const id = account();
+			const subject = `password:${id}`;
+			// the caller's own account, whose username / email spells that name
+			ownLogin = {
+				_id: '5f0000000000000000000fff',
+				username: subject,
+				email: subject,
+				hash: 'hashed:mine',
+			};
+			// the login stops after its check of the password
+			const byId = jest
+				.spyOn(tenantDirectory, 'byId')
+				.mockResolvedValue(null as any);
+
+			try {
+				await guessWrong(id, LOGIN_MAX_FAILURES - 1);
+
+				await TenantContext.run(
+					{ tenantId: TENANT, clientIp: '203.0.113.7' },
+					() =>
+						service.login(
+							role === 'user'
+								? { email: subject }
+								: { username: subject },
+							'mine',
+						),
+				);
+				expect(compare).toHaveBeenLastCalledWith('mine', 'hashed:mine');
+
+				await guessWrong(id, 1);
+				await expect(
+					updatePassword(id, { current: 'right', new: 'taken-over' }),
+				).rejects.toBeInstanceOf(WrongPasswordError);
+				expect(records.get(id)!.hash).toBe('hashed:right');
+			} finally {
+				byId.mockRestore();
+			}
 		});
 
 		it(`checks at most ${LOGIN_MAX_FAILURES} guesses sent at once`, async () => {

@@ -119,7 +119,7 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 		}
 
 		// the stored id, not the one sent: Mongo reads a hex id of either case
-		const throttleKey = this.throttleKey(`password:${entity.id}`);
+		const throttleKey = this.throttleKey(entity.id, 'password');
 
 		if (loginThrottle.isBlocked(throttleKey)) {
 			throw new WrongPasswordError();
@@ -140,11 +140,14 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 	/**
 	 * The login throttle key of `subject` for this role: per client address,
 	 * so nobody can lock others out, and per tenant for the logins that are
-	 * per tenant (customers).
+	 * per tenant (customers). `kind` marks keys other than logins in the
+	 * first part, which the caller does not choose: a login names its subject
+	 * (username or email), so a login named "password:<id>" must not share,
+	 * and reset, an account's updatePassword count.
 	 */
-	private throttleKey(subject: string): string {
+	private throttleKey(subject: string, kind?: 'password'): string {
 		return [
-			this.role,
+			kind ? `${this.role}:${kind}` : this.role,
 			GLOBAL_LOGIN_ROLES.has(this.role)
 				? ''
 				: (TenantContext.tenantId() ?? ''),
