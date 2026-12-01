@@ -67,8 +67,8 @@ updates; "call" = one-shot (`run`).
 | `device` | `create({ channelId: string\|null, language, type: 'browser'\|'android'\|'ios', uuid })` | call | Device | app start, when `_deviceId` is unset |
 | `device` | `updateLanguage(deviceId, language)` | call | Device | commented out in the app (not called) |
 | `invite` | `getInvitesSettings()` | call | `{ isEnabled: boolean }` | app start (ServerSettings) |
-| `invite` | `getByCode({ location: ILocation\|undefined, inviteCode: string })` | obs, first value | Invite or null | invite by code |
-| `invite` | `getByLocation({ apartment, house, streetAddress, city, countryId, notes })` | obs, first value | Invite or null | invite by location |
+| `invite` | `getByCode({ location: ILocation\|undefined, inviteCode: string })` | obs, first value | Invite or null (null without a location or with a non-string code) | invite by code |
+| `invite` | `getByLocation({ apartment, house, streetAddress, city, countryId, notes })` | obs, first value | Invite or null (null when apartment, house, streetAddress or city is not a string, or countryId is not a number or its digits) | invite by location |
 | `invite` | `create(inviteRequest)` (an InviteRequest used as create object) | call | Invite | invite by location when the invite system is off |
 | `invite-request` | `create({ geoLocation: { loc, countryId, city, streetAddress, house, notes }, apartment, deviceId })` | call | InviteRequest | invite by location, no invite found |
 | `user-auth` | `getRegistrationsSettings()` | call | `{ registrationRequiredOnStart: boolean }` | app start (ServerSettings) |

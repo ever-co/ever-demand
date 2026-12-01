@@ -60,6 +60,11 @@ const ownStoreRecord = {
 	...store,
 	ownRecord: { roles: ['warehouse'] as ActorRole[], arg: 'id' },
 };
+/** a store login on its own store only (the `storeId` argument); admins on every store */
+const ownStoreById = {
+	...store,
+	ownRecord: { roles: ['warehouse'] as ActorRole[], arg: 'storeId' },
+};
 /** creates or removes logins (members) and customers: not staff */
 const storeManager = {
 	roles: ['admin', 'warehouse'] as ActorRole[],
@@ -274,7 +279,9 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getMerchantsOrders: admin,
 	getDashboardOrdersChartOrders: admin,
 	getOrdersInDelivery: store,
-	removeUserOrders: store,
+	// soft-deletes a customer's orders at the store of `storeId`: a store login
+	// on its own store only, admins on every store (T-3045)
+	removeUserOrders: ownStoreById,
 
 	// store products
 	getWarehouseProduct: 'public',
