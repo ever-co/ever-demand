@@ -28,7 +28,95 @@ import { IInviteRequestCreateObject } from '@modules/server.common/interfaces/II
 import { faker } from '@faker-js/faker';
 import { Country } from '@modules/server.common/entities/GeoLocation';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
+import { ILocation } from '@modules/server.common/interfaces/IGeoLocation';
 import { stripProtectedFields } from '../stripProtectedFields';
+
+/*
+ * `getByCode` and `getByLocation` are public (socket.io and GraphQL) and the
+ * socket listeners get the caller's JSON as it is. An operator object where a
+ * string belongs, such as `{ $ne: '' }`, would match any invite and hand out
+ * its code and the customer's address, or the nearest invite without knowing
+ * its code. Only the expected scalar shapes are looked up, each value with
+ * `$eq`.
+ */
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isFiniteNumber = (value: unknown): value is number =>
+	typeof value === 'number' && Number.isFinite(value);
+
+/** The code and the caller's point of a code lookup, or null when not of that shape. */
+function checkEnterByCode(
+	info: unknown,
+): { inviteCode: string; location: ILocation } | null {
+	if (!isObject(info) || typeof info.inviteCode !== 'string') {
+		return null;
+	}
+
+	const coordinates = isObject(info.location)
+		? info.location.coordinates
+		: undefined;
+
+	if (
+		!Array.isArray(coordinates) ||
+		coordinates.length !== 2 ||
+		!coordinates.every(isFiniteNumber)
+	) {
+		return null;
+	}
+
+	return {
+		inviteCode: info.inviteCode,
+		location: {
+			type: 'Point',
+			coordinates: [coordinates[0], coordinates[1]],
+		},
+	};
+}
+
+/** The address of a location lookup, or null when not of that shape. */
+function checkEnterByLocation(info: unknown): {
+	countryId: number;
+	city: string;
+	streetAddress: string;
+	house: string;
+	apartment: string;
+	postcode: string | null;
+} | null {
+	if (!isObject(info)) {
+		return null;
+	}
+
+	const { city, streetAddress, house, apartment, postcode } = info;
+
+	// a number, or its digits: the shop-web country select sends a string
+	const countryId = isFiniteNumber(info.countryId)
+		? info.countryId
+		: typeof info.countryId === 'string' && /^\d+$/.test(info.countryId)
+			? Number(info.countryId)
+			: null;
+
+	if (
+		countryId === null ||
+		typeof city !== 'string' ||
+		typeof streetAddress !== 'string' ||
+		typeof house !== 'string' ||
+		typeof apartment !== 'string' ||
+		(postcode != null && typeof postcode !== 'string')
+	) {
+		return null;
+	}
+
+	return {
+		countryId,
+		city,
+		streetAddress,
+		house,
+		apartment,
+		postcode: typeof postcode === 'string' ? postcode : null,
+	};
+}
 
 @injectable()
 @routerName('invite')
@@ -101,16 +189,25 @@ export class InvitesService extends DBService<Invite>
 	 */
 	@observableListener()
 	getByCode(info: IEnterByCode): Observable<Invite | null> {
+		const input = checkEnterByCode(info);
+
+		if (input === null) {
+			// e.g. an operator object in place of the code: no lookup
+			return of(null);
+		}
+
+		const { inviteCode, location } = input;
+
 		const findObject = {
-			code: info.inviteCode,
+			code: { $eq: inviteCode },
 		};
 
-		if (info.inviteCode !== env.FAKE_INVITE_CODE.toString()) {
+		if (inviteCode !== env.FAKE_INVITE_CODE.toString()) {
 			findObject['geoLocation.loc'] = {
 				$near: {
 					$geometry: {
 						type: 'Point',
-						coordinates: info.location.coordinates,
+						coordinates: location.coordinates,
 					},
 					$maxDistance: InvitesService.InviteWorkingDistance, // 50Km distance for testing only!
 				},
@@ -130,11 +227,11 @@ export class InvitesService extends DBService<Invite>
 						return (
 							Utils.getLocDistance(
 								invite.geoLocation.loc,
-								info.location
+								location,
 							) *
 								1000 <= // km -> meters (InviteWorkingDistance is in meters)
 								InvitesService.InviteWorkingDistance &&
-							invite.code === info.inviteCode
+							invite.code === inviteCode
 						);
 					})
 				)
@@ -151,16 +248,23 @@ export class InvitesService extends DBService<Invite>
 	 */
 	@observableListener()
 	getByLocation(info: IEnterByLocation): Observable<Invite | null> {
+		const address = checkEnterByLocation(info);
+
+		if (address === null) {
+			// e.g. operator objects in place of the address: no lookup
+			return of(null);
+		}
+
 		const findObject = {
-			'geoLocation.city': info.city,
-			'geoLocation.streetAddress': info.streetAddress,
-			'geoLocation.house': info.house,
-			'geoLocation.countryId': info.countryId,
-			apartment: info.apartment,
+			'geoLocation.city': { $eq: address.city },
+			'geoLocation.streetAddress': { $eq: address.streetAddress },
+			'geoLocation.house': { $eq: address.house },
+			'geoLocation.countryId': { $eq: address.countryId },
+			apartment: { $eq: address.apartment },
 		};
 
-		if (info.postcode != null) {
-			findObject['geoLocation.postcode'] = info.postcode;
+		if (address.postcode != null) {
+			findObject['geoLocation.postcode'] = { $eq: address.postcode };
 		}
 
 		return from(
@@ -174,12 +278,13 @@ export class InvitesService extends DBService<Invite>
 					map((event) => event.value as Invite),
 					filter((invite) => {
 						return (
-							invite.geoLocation.city === info.city &&
+							invite.geoLocation.city === address.city &&
 							invite.geoLocation.streetAddress ===
-								info.streetAddress &&
-							invite.geoLocation.house === info.house &&
-							invite.geoLocation.countryId === info.countryId &&
-							invite.apartment === info.apartment
+								address.streetAddress &&
+							invite.geoLocation.house === address.house &&
+							invite.geoLocation.countryId ===
+								address.countryId &&
+							invite.apartment === address.apartment
 						);
 					})
 				)
