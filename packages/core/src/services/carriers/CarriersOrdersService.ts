@@ -40,6 +40,7 @@ import {
 } from '../orders/orderStatusTransitions';
 import { throwIfInvalidOrderIds } from '../../helpers/objectIds';
 import { TenantContext } from '../../tenant/tenant-context';
+import { carrierLoginTakesNoNewOrders } from './carrierTakesNoNewOrders';
 
 /**
  * Carrier statuses of the orders a carrier is still working on. An order that
@@ -110,11 +111,9 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 			// give back (`updateStatus`, `cancelDelivery`, and "Got product"
 			// in a store where carriers compete, which comes here with
 			// `carrierCompetition`). Admins (and the server's own calls) may
-			// still give it orders.
-			const takesNoNewOrders =
-				TenantContext.actor()?.role === 'carrier' &&
-				(carrier.status === CarrierStatus.Blocked ||
-					carrier.isActive === false);
+			// still give it orders. The same check keeps such a login from
+			// seeing the orders offered for work (GeoLocationsOrdersService).
+			const takesNoNewOrders = carrierLoginTakesNoNewOrders(carrier);
 			const notAllowed = () =>
 				new Error(
 					`Not allowed: carrier ${carrierId} is blocked or inactive, so it takes no new orders`
