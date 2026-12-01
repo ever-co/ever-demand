@@ -38,8 +38,10 @@ jest.mock('../../../services/carriers/CarriersService', () => ({
 }));
 jest.mock('../../../services/products', () => ({ ProductsService: class {} }));
 
+import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { CarriersOrdersService } from '../../../services/carriers/CarriersOrdersService';
+import { TenantContext, TenantCtx } from '../../../tenant/tenant-context';
 
 interface SampleOrder {
 	_id: string;
@@ -59,6 +61,12 @@ interface SampleStore {
 	_id: string;
 	id: string;
 	carrierCompetition: boolean;
+}
+
+interface SampleCarrier {
+	_id: string;
+	id: string;
+	status: CarrierStatus;
 }
 
 const carrierId = 'carrier-1';
@@ -116,6 +124,8 @@ describe('CarriersOrdersService.selectedForDelivery and cancelDelivery', () => {
 	const carrier: { id: string; geoLocation?: any } = { id: carrierId };
 
 	let orders: SampleOrder[];
+	/** The carrier's record, as `carriersService` stores it */
+	let storedCarrier: SampleCarrier;
 	let beforeWrite: () => void;
 	let service: CarriersOrdersService;
 	let find: jest.Mock;
@@ -125,6 +135,11 @@ describe('CarriersOrdersService.selectedForDelivery and cancelDelivery', () => {
 
 	beforeEach(() => {
 		orders = [];
+		storedCarrier = {
+			_id: carrierId,
+			id: carrierId,
+			status: CarrierStatus.Offline,
+		};
 		delete carrier.geoLocation;
 		// Runs between the read and the write of an update, to stand for
 		// another carrier's call that lands in between.
@@ -164,11 +179,42 @@ describe('CarriersOrdersService.selectedForDelivery and cancelDelivery', () => {
 
 		updateCarrier = jest.fn(async () => carrier);
 
+		const setCarrierStatus = (status: CarrierStatus) => {
+			storedCarrier = { ...storedCarrier, status };
+			return { ...storedCarrier };
+		};
+
 		const carriersService = {
 			get: jest.fn(() => of(carrier)),
 			throwIfNotExists: jest.fn(async () => undefined),
 			update: updateCarrier,
-			updateStatus: jest.fn(async () => carrier),
+			getCurrent: jest.fn(async () => ({ ...storedCarrier })),
+			// The rules of `CarriersService.updateStatus` (T-3003, tested in
+			// CarriersService.updateStatus.spec.ts): admins and the server
+			// write any status, a carrier login is refused while Blocked.
+			updateStatus: jest.fn(
+				async (_id: string, status: CarrierStatus) => {
+					if (
+						TenantContext.actor()?.role === 'carrier' &&
+						storedCarrier.status === CarrierStatus.Blocked
+					) {
+						throw new Error(
+							`Not allowed: carrier ${carrierId} is blocked, only an admin unblocks it`
+						);
+					}
+
+					return setCarrierStatus(status);
+				}
+			),
+			// Like `DBService.updateOne`: one write that checks `findObj`, and
+			// the carrier after it, or null when the write matched nothing.
+			updateOne: jest.fn(async (findObj: any, updateObj: any) => {
+				if (!sift(findObj)(storedCarrier)) {
+					return null;
+				}
+
+				return setCarrierStatus((updateObj.$set ?? updateObj).status);
+			}),
 		};
 
 		const warehousesService = {
@@ -488,6 +534,110 @@ describe('CarriersOrdersService.selectedForDelivery and cancelDelivery', () => {
 
 			expect(await cancel(order)).toEqual(order);
 			expect(skippedOrderIds()).toEqual([order.id.toLowerCase()]);
+		});
+
+		describe("the carrier's status", () => {
+			const TENANT = '0000000000000000000000aa';
+
+			// The admin app cancels a carrier's delivery to free its orders
+			// (carrier-orders-status), the carrier app its own
+			// (drive-to-warehouse); the server's own calls have no login.
+			const callers: [string, TenantCtx][] = [
+				[
+					'an admin',
+					{
+						tenantId: TENANT,
+						actor: {
+							id: 'admin1',
+							role: 'admin',
+							tenantRole: 'staff',
+						},
+					},
+				],
+				[
+					'the carrier itself',
+					{
+						tenantId: TENANT,
+						actor: { id: carrierId, role: 'carrier' },
+					},
+				],
+				['the server', { tenantId: TENANT }],
+			];
+
+			/**
+			 * `ctx` cancels the delivery of an order the carrier selected.
+			 * Returns the carrier the call answers and the order afterwards.
+			 */
+			async function cancelAs(ctx: TenantCtx) {
+				const order = sampleOrder('5f1a2b3c4d5e6f7a8b9c0d06', {
+					carrier: carrierId,
+					carrierStatus: OrderCarrierStatus.CarrierSelectedOrder,
+				});
+				orders = [order];
+
+				const returned = await TenantContext.run(ctx, () =>
+					service.cancelDelivery(carrierId, [order.id])
+				);
+
+				return { returned, order: orders[0] };
+			}
+
+			it.each(callers)(
+				'stays Blocked when %s cancels its delivery, and the order is free',
+				async (_label, ctx: TenantCtx) => {
+					storedCarrier.status = CarrierStatus.Blocked;
+
+					const { returned, order } = await cancelAs(ctx);
+
+					expect(returned.status).toBe(CarrierStatus.Blocked);
+					expect(storedCarrier.status).toBe(CarrierStatus.Blocked);
+					expect(order.carrier).toBeUndefined();
+					expect(order.carrierStatus).toBe(
+						OrderCarrierStatus.NoCarrier
+					);
+					expect(skippedOrderIds()).toEqual([order.id]);
+				}
+			);
+
+			it.each(callers)(
+				'stays Blocked when an admin blocks the carrier while %s cancels its delivery',
+				async (_label, ctx: TenantCtx) => {
+					// the block lands while the orders are given back
+					beforeWrite = () => {
+						storedCarrier.status = CarrierStatus.Blocked;
+					};
+
+					const { returned, order } = await cancelAs(ctx);
+
+					expect(returned.status).toBe(CarrierStatus.Blocked);
+					expect(storedCarrier.status).toBe(CarrierStatus.Blocked);
+					expect(order.carrierStatus).toBe(
+						OrderCarrierStatus.NoCarrier
+					);
+				}
+			);
+
+			it.each(
+				callers.flatMap(([label, ctx]) =>
+					[CarrierStatus.Offline, CarrierStatus.Online].map(
+						(status) =>
+							[label, CarrierStatus[status], status, ctx] as const
+					)
+				)
+			)(
+				'goes Online when %s cancels the delivery of a carrier that is %s',
+				async (_label, _statusLabel, status, ctx: TenantCtx) => {
+					storedCarrier.status = status;
+
+					const { returned, order } = await cancelAs(ctx);
+
+					expect(returned.status).toBe(CarrierStatus.Online);
+					expect(storedCarrier.status).toBe(CarrierStatus.Online);
+					expect(order.carrierStatus).toBe(
+						OrderCarrierStatus.NoCarrier
+					);
+				}
+			);
 		});
 	});
 });
