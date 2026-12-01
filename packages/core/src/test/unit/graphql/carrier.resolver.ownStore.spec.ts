@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
-// this unit test: only `updateCarrier()` and `updateCarrierStatus()` are
+// this unit test: only the carrier writes (`updateCarrier()`,
+// `updateCarrierStatus()`, `removeCarrier()` and `removeCarriersByIds()`) are
 // exercised, against stub services.
 jest.mock('../../../services/carriers', () => ({ CarriersService: class {} }));
 jest.mock('../../../services/devices', () => ({ DevicesService: class {} }));
@@ -131,5 +132,162 @@ describe('CarrierResolver: a store login on carriers (T-3002)', () => {
 				'does not exists',
 			);
 		});
+	});
+});
+
+/**
+ * removeCarrier deletes the carrier record and removeCarriersByIds marks
+ * carriers deleted. Any store login used to remove every carrier of the
+ * tenant with them (T-3012): the resolver did not check whose carrier it was.
+ * A store login now removes its own carriers only, and removeCarriersByIds
+ * refuses the whole list, writing nothing, when one id is not the store's
+ * own. Which carriers are a store's own is WarehousesCarriersService
+ * .getOwnCarrier's call, stubbed here.
+ */
+describe('CarrierResolver: a store login removes its own carriers only (T-3012)', () => {
+	const t = '0000000000000000000000aa';
+	const storeA: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' },
+	};
+	const admin: TenantCtx = {
+		tenantId: t,
+		actor: { id: 'a', role: 'admin', tenantRole: 'admin' },
+	};
+	/** store A's own carriers (getOwnCarrier finds them) */
+	const own = 'carrier-own';
+	const ownToo = 'carrier-own-too';
+	/** another store's carrier */
+	const other = 'carrier-other';
+	/** listed by store A and by another store, so no store's own */
+	const shared = 'carrier-shared';
+	/** no carrier has this id */
+	const unknown = 'carrier-unknown';
+	const refusal = (id: string) =>
+		`Not allowed: carrier ${id} is not this store's carrier`;
+	const notAList = 'Not allowed: ids must be a list of carrier ids';
+
+	let remove: jest.Mock;
+	let removeMultipleByIds: jest.Mock;
+	let find: jest.Mock;
+	let throwIfNotExists: jest.Mock;
+	let getOwnCarrier: jest.Mock;
+	let resolver: CarrierResolver;
+
+	beforeEach(() => {
+		remove = jest.fn(async () => undefined);
+		removeMultipleByIds = jest.fn(async () => undefined);
+		// the listed carriers that exist and are not removed
+		find = jest.fn(async ({ _id }: { _id: { $in: string[] } }) =>
+			_id.$in.filter((id) => id !== unknown).map((id) => ({ id })),
+		);
+		throwIfNotExists = jest.fn(async (id: string) => {
+			if (id === unknown) {
+				throw new Error(`Carrier with id '${id}' does not exists!`);
+			}
+		});
+		getOwnCarrier = jest.fn(async (warehouseId: string, id: string) =>
+			warehouseId === 'storeA' && (id === own || id === ownToo)
+				? { id }
+				: null,
+		);
+
+		resolver = new CarrierResolver(
+			{ remove, removeMultipleByIds, find, throwIfNotExists } as any,
+			{} as any,
+			{ getOwnCarrier } as any,
+		);
+	});
+
+	const removeCarrier = (id: string) =>
+		resolver.removeCarrier(undefined, { id });
+	const removeCarriersByIds = (ids: unknown) =>
+		resolver.removeCarriersByIds(undefined, { ids: ids as string[] });
+
+	it("refuses a store login's removeCarrier on another store's carrier, a carrier two stores list and an unknown id, and removes nothing", async () => {
+		await TenantContext.run(storeA, async () => {
+			for (const id of [other, shared, unknown]) {
+				await expect(removeCarrier(id)).rejects.toThrow(refusal(id));
+			}
+		});
+
+		expect(getOwnCarrier.mock.calls).toEqual([
+			['storeA', other],
+			['storeA', shared],
+			['storeA', unknown],
+		]);
+		// refused before any read or write of the carrier
+		expect(throwIfNotExists).not.toHaveBeenCalled();
+		expect(remove).not.toHaveBeenCalled();
+	});
+
+	it("refuses a store login's whole removeCarriersByIds when one id is not its own, and writes nothing", async () => {
+		await TenantContext.run(storeA, async () => {
+			for (const id of [other, shared, unknown]) {
+				await expect(removeCarriersByIds([id])).rejects.toThrow(
+					refusal(id),
+				);
+				// its own carriers in the same list are not removed either
+				await expect(
+					removeCarriersByIds([own, id, ownToo]),
+				).rejects.toThrow(refusal(id));
+			}
+		});
+
+		expect(find).not.toHaveBeenCalled();
+		expect(removeMultipleByIds).not.toHaveBeenCalled();
+	});
+
+	it('refuses ids that are not a list of strings, for every caller, and writes nothing', async () => {
+		for (const ctx of [storeA, admin]) {
+			await TenantContext.run(ctx, async () => {
+				for (const ids of [
+					own,
+					null,
+					[own, 1],
+					[own, { $ne: null }],
+					[[own]],
+				]) {
+					await expect(removeCarriersByIds(ids)).rejects.toThrow(
+						notAList,
+					);
+				}
+			});
+		}
+
+		expect(getOwnCarrier).not.toHaveBeenCalled();
+		expect(find).not.toHaveBeenCalled();
+		expect(removeMultipleByIds).not.toHaveBeenCalled();
+	});
+
+	it('lets a store login remove its own carriers', async () => {
+		await TenantContext.run(storeA, async () => {
+			await expect(removeCarrier(own)).resolves.toBeUndefined();
+			await expect(
+				removeCarriersByIds([own, ownToo]),
+			).resolves.toBeUndefined();
+		});
+
+		expect(remove.mock.calls).toEqual([[own]]);
+		expect(removeMultipleByIds.mock.calls).toEqual([[[own, ownToo]]]);
+	});
+
+	it('does not check admins and the server: they remove every carrier of the tenant', async () => {
+		for (const ctx of [admin, undefined]) {
+			const call = async () => {
+				await removeCarrier(other);
+				// unknown ids are skipped, as before
+				await removeCarriersByIds([other, shared, unknown]);
+			};
+
+			await (ctx ? TenantContext.run(ctx, call) : call());
+		}
+
+		expect(getOwnCarrier).not.toHaveBeenCalled();
+		expect(remove.mock.calls).toEqual([[other], [other]]);
+		expect(removeMultipleByIds.mock.calls).toEqual([
+			[[other, shared]],
+			[[other, shared]],
+		]);
 	});
 });

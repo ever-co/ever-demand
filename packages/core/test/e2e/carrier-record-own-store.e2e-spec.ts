@@ -17,7 +17,9 @@ import { DB_NAME, MONGO_URL } from './server';
  * updateCarrier and updateCarrierStatus: rename it so it can no longer log in,
  * deactivate or block it, or fill its skippedOrderIds so it gets no work. The
  * resolver only checked that the carrier exists (T-3002). updateCarrierStatus
- * also answered null and dropped its error.
+ * also answered null and dropped its error. The same login also removed every
+ * carrier: removeCarrier deletes the record, so the carrier can no longer log
+ * in, and removeCarriersByIds marks a whole list deleted (T-3012).
  *
  * A store's own carrier is one its carriersIds or usedCarriersIds list with
  * the exact id, while it has restricted carriers, and that no other store
@@ -45,6 +47,9 @@ describe("a store login and another store's carrier", () => {
 		}`,
 		removeCarrier: `mutation R($id: String!) {
 			removeCarrier(id: $id)
+		}`,
+		removeCarriersByIds: `mutation RM($ids: [String!]!) {
+			removeCarriersByIds(ids: $ids)
 		}`,
 	};
 
@@ -95,6 +100,13 @@ describe("a store login and another store's carrier", () => {
 			skippedOrderIds: (carrier!.skippedOrderIds ?? []).map(String),
 		};
 	}
+
+	/** The whole carrier record from the database; null once it is deleted. */
+	const storedCarrier = (carrierId: string) =>
+		mongo
+			.db(DB_NAME)
+			.collection('carriers')
+			.findOne({ _id: new ObjectId(carrierId) });
 
 	/** The carriers a store lists, from the database. */
 	async function savedStoreCarriers(warehouseId: string) {
@@ -390,6 +402,114 @@ describe("a store login and another store's carrier", () => {
 		expect(await savedCarrier(carrier.id)).toMatchObject({
 			firstName: 'Carla',
 			status: BLOCKED,
+		});
+	});
+
+	it("refuses store B's removeCarrier and removeCarriersByIds on store A's carrier, and on a carrier both stores list; the records stay the same", async () => {
+		const carrierOfA = await createCarrier();
+		const carrierOfB = await createCarrier();
+		const shared = await createCarrier();
+		await storeWithLogin({
+			hasRestrictedCarriers: true,
+			usedCarriersIds: [carrierOfA.id, shared.id],
+		});
+		const B = await storeWithLogin({
+			hasRestrictedCarriers: true,
+			usedCarriersIds: [carrierOfB.id, shared.id],
+		});
+		const ids = [carrierOfA.id, carrierOfB.id, shared.id];
+		const stored = () => Promise.all(ids.map(storedCarrier));
+		const before = await stored();
+		const refusal = (carrierId: string) =>
+			`Not allowed: carrier ${carrierId} is not this store's carrier`;
+
+		for (const victim of [carrierOfA, shared]) {
+			expect(
+				await gqlOutcome(
+					mutations.removeCarrier,
+					{ id: victim.id },
+					B.token,
+				),
+			).toBe(refusal(victim.id));
+			expect(
+				await gqlOutcome(
+					mutations.removeCarriersByIds,
+					{ ids: [victim.id] },
+					B.token,
+				),
+			).toBe(refusal(victim.id));
+			// B's own carrier in the same list is not removed either
+			expect(
+				await gqlOutcome(
+					mutations.removeCarriersByIds,
+					{ ids: [carrierOfB.id, victim.id] },
+					B.token,
+				),
+			).toBe(refusal(victim.id));
+		}
+
+		expect(await stored()).toEqual(before);
+		expect(before.map((c) => c?.isDeleted)).toEqual([false, false, false]);
+		// store A's carrier still logs in
+		expect(await carrierLogin(carrierOfA.username)).toEqual(
+			expect.any(String),
+		);
+	});
+
+	it('lets store A remove its own carriers, and an admin any carrier of the tenant', async () => {
+		const removedByA = await createCarrier();
+		const markedByA = await createCarrier();
+		const A = await storeWithLogin({
+			hasRestrictedCarriers: true,
+			usedCarriersIds: [removedByA.id],
+			carriersIds: [markedByA.id],
+		});
+		const removedByAdmin = await createCarrier();
+		const markedByAdmin = await createCarrier();
+		await storeWithLogin({
+			hasRestrictedCarriers: true,
+			usedCarriersIds: [removedByAdmin.id, markedByAdmin.id],
+		});
+		const adminToken = await defaultAdminToken();
+
+		expect(
+			await gqlOutcome(
+				mutations.removeCarrier,
+				{ id: removedByA.id },
+				A.token,
+			),
+		).toBe('done');
+		expect(
+			await gqlOutcome(
+				mutations.removeCarriersByIds,
+				{ ids: [markedByA.id] },
+				A.token,
+			),
+		).toBe('done');
+		expect(
+			await gqlOutcome(
+				mutations.removeCarrier,
+				{ id: removedByAdmin.id },
+				adminToken,
+			),
+		).toBe('done');
+		// as the admin app does; an id no carrier has is skipped
+		expect(
+			await gqlOutcome(
+				mutations.removeCarriersByIds,
+				{ ids: [markedByAdmin.id, new ObjectId().toHexString()] },
+				adminToken,
+			),
+		).toBe('done');
+
+		// removeCarrier deletes the record, removeCarriersByIds marks it deleted
+		expect(await storedCarrier(removedByA.id)).toBeNull();
+		expect(await storedCarrier(removedByAdmin.id)).toBeNull();
+		expect(await storedCarrier(markedByA.id)).toMatchObject({
+			isDeleted: true,
+		});
+		expect(await storedCarrier(markedByAdmin.id)).toMatchObject({
+			isDeleted: true,
 		});
 	});
 });

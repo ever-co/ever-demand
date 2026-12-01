@@ -23,11 +23,12 @@ export class CarrierResolver {
 	) {}
 
 	/**
-	 * A store login (the merchant app) changes its own carriers only
-	 * (WarehousesCarriersService.getOwnCarrier): GraphQLAccessGuard lets every
-	 * store login call updateCarrier and updateCarrierStatus, as it cannot see
-	 * a store's carriers. Admins change every carrier; a carrier login reaches
-	 * its own record only (the guard's `ownRecord`).
+	 * A store login (the merchant app) changes and removes its own carriers
+	 * only (WarehousesCarriersService.getOwnCarrier): GraphQLAccessGuard lets
+	 * every store login call updateCarrier, updateCarrierStatus, removeCarrier
+	 * and removeCarriersByIds, as it cannot see a store's carriers. Admins
+	 * change and remove every carrier; a carrier login reaches its own record
+	 * only (the guard's `ownRecord`).
 	 */
 	private async _throwIfNotOwnStoreCarrier(id: string): Promise<void> {
 		const actor = TenantContext.actor();
@@ -139,12 +140,23 @@ export class CarrierResolver {
 
 	@Mutation('removeCarrier')
 	async removeCarrier(_, { id }: { id: string }): Promise<void> {
+		await this._throwIfNotOwnStoreCarrier(id);
 		await this._carriersService.throwIfNotExists(id);
 		return this._carriersService.remove(id);
 	}
 
 	@Mutation('removeCarriersByIds')
 	async removeCarriersByIds(_, { ids }: { ids: string[] }): Promise<void> {
+		if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+			throw new Error('Not allowed: ids must be a list of carrier ids');
+		}
+
+		// A store login removes its own carriers only: every id is checked
+		// before anything is written, so one that is not refuses the call.
+		for (const id of new Set(ids)) {
+			await this._throwIfNotOwnStoreCarrier(id);
+		}
+
 		const carriers = await this._carriersService.find({
 			_id: { $in: ids },
 			isDeleted: { $eq: false },
