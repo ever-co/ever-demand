@@ -5,6 +5,7 @@ import { ProductsService } from '../products';
 import { OrdersService } from '../orders';
 import CarriersService from './CarriersService';
 import Carrier from '@modules/server.common/entities/Carrier';
+import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { inject, injectable } from 'inversify';
 import { WarehousesOrdersService, WarehousesService } from '../warehouses';
@@ -103,6 +104,22 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 			.toPromise();
 
 		if (carrier != null) {
+			// An admin blocked this carrier (banned from work) or set it
+			// inactive (fired). Its login keeps working, but takes no new
+			// orders: refused before any order is read or written. The
+			// orders it already has stay its own to finish or give back
+			// (`updateStatus`, `cancelDelivery`). Admins (and the server's
+			// own calls) may still give it orders.
+			if (
+				TenantContext.actor()?.role === 'carrier' &&
+				(carrier.status === CarrierStatus.Blocked ||
+					carrier.isActive === false)
+			) {
+				throw new Error(
+					`Not allowed: carrier ${carrierId} is blocked or inactive, so it takes no new orders`
+				);
+			}
+
 			if (orderIds.length > 0) {
 				const carrierStatus = carrierCompetition
 					? OrderCarrierStatus.CarrierPickedUpOrder
