@@ -25,6 +25,8 @@ import { DB_NAME, MONGO_URL } from './server';
  *
  * The calls go through the socket.io routers and the GraphQL API the apps
  * use, with each carrier's login or the admin's; the database is the judge.
+ * A carrier login takes only packed delivery orders (the ones the carrier
+ * app offers, T-2995), so the store packs those orders first.
  */
 describe("a carrier login and another carrier's orders", () => {
 	/** OrderCarrierStatus.NoCarrier / CarrierSelectedOrder / CarrierPickedUpOrder / DeliveryCompleted */
@@ -32,9 +34,13 @@ describe("a carrier login and another carrier's orders", () => {
 	const CARRIER_SELECTED_ORDER = 1;
 	const CARRIER_PICKED_UP_ORDER = 2;
 	const DELIVERY_COMPLETED = 5;
+	/** OrderWarehouseStatus.PackagingFinished */
+	const PACKAGING_FINISHED = 6;
 
 	let mongo: MongoClient;
 	let shop: PyroClient;
+	/** the admin's login, packing orders for the store */
+	let staff: PyroClient;
 	let customerId: string;
 	let warehouseId: string;
 	let productId: string;
@@ -69,6 +75,23 @@ describe("a carrier login and another carrier's orders", () => {
 		);
 
 		return order._id;
+	}
+
+	/**
+	 * A new order the store has packed (PackagingFinished): an order the
+	 * carrier app offers to carriers.
+	 */
+	async function packedOrder(): Promise<string> {
+		const orderId = await newOrder();
+
+		await staff.call(
+			'order',
+			'updateWarehouseStatus',
+			orderId,
+			PACKAGING_FINISHED,
+		);
+
+		return orderId;
 	}
 
 	/** What the carrier writes change on an order, from the database. */
@@ -127,6 +150,7 @@ describe("a carrier login and another carrier's orders", () => {
 	beforeAll(async () => {
 		mongo = await MongoClient.connect(MONGO_URL);
 		shop = new PyroClient();
+		staff = new PyroClient({ token: await defaultAdminToken() });
 
 		const warehouse = await createWarehouse();
 		const product = await createProduct();
@@ -153,14 +177,15 @@ describe("a carrier login and another carrier's orders", () => {
 
 	afterAll(async () => {
 		shop?.close();
+		staff?.close();
 		await mongo?.close();
 	});
 
 	it("refuses every order write of carrier B's login on carrier A's orders, and the orders and carrier A stay the same", async () => {
 		const A = await carrierWithLogin();
 		const B = await carrierWithLogin();
-		const orderA = await newOrder();
-		const freeOrder = await newOrder();
+		const orderA = await packedOrder();
+		const freeOrder = await packedOrder();
 		const carrierAppA = new PyroClient({ token: A.token });
 		const carrierAppB = new PyroClient({ token: B.token });
 
@@ -254,7 +279,7 @@ describe("a carrier login and another carrier's orders", () => {
 
 	it('refuses a carrier status on an order without a carrier, writes nothing, and the order can still be cancelled', async () => {
 		const A = await carrierWithLogin();
-		const order = await newOrder();
+		const order = await packedOrder();
 		const carrierAppA = new PyroClient({ token: A.token });
 		const adminToken = await defaultAdminToken();
 		const admin = new PyroClient({ token: adminToken });
@@ -329,8 +354,8 @@ describe("a carrier login and another carrier's orders", () => {
 
 	it("lets carrier A's login (the carrier app) deliver its own orders", async () => {
 		const A = await carrierWithLogin();
-		const first = await newOrder();
-		const second = await newOrder();
+		const first = await packedOrder();
+		const second = await packedOrder();
 		const skipped = await newOrder();
 		const carrierAppA = new PyroClient({ token: A.token });
 
