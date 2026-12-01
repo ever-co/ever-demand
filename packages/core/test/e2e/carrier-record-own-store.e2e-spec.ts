@@ -241,7 +241,14 @@ describe("a store login and another store's carrier", () => {
 	it('refuses a store login on a carrier no store has, or that it lists without restricted carriers', async () => {
 		const unlisted = await createCarrier();
 		const listed = await createCarrier();
-		const store = await storeWithLogin({
+		// has restricted carriers, but lists none
+		const restricted = await storeWithLogin({
+			hasRestrictedCarriers: true,
+			carriersIds: [],
+			usedCarriersIds: [],
+		});
+		// lists a carrier, but has no restricted carriers
+		const unrestricted = await storeWithLogin({
 			hasRestrictedCarriers: false,
 			usedCarriersIds: [listed.id],
 		});
@@ -250,10 +257,12 @@ describe("a store login and another store's carrier", () => {
 			await savedCarrier(listed.id),
 		];
 
-		expect(await bothWrites(unlisted.id, store.token)).toEqual(
-			refused(unlisted.id),
-		);
-		expect(await bothWrites(listed.id, store.token)).toEqual(
+		for (const store of [restricted, unrestricted]) {
+			expect(await bothWrites(unlisted.id, store.token)).toEqual(
+				refused(unlisted.id),
+			);
+		}
+		expect(await bothWrites(listed.id, unrestricted.token)).toEqual(
 			refused(listed.id),
 		);
 

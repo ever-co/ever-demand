@@ -95,6 +95,10 @@ export class WarehousesCarriersService implements IWarehouseCarriersRouter {
 	 * carriers otherwise), that no other store (not deleted) lists in either,
 	 * and that exists and is not removed.
 	 *
+	 * Shared carriers (isSharedCarrier) are not refused here: the merchant app
+	 * edits that flag on its own carrier. A caller that must refuse them checks
+	 * it itself, as updatePassword does.
+	 *
 	 * Stores can write their own carriersIds and usedCarriersIds
 	 * (warehouse.register and warehouse.save), so listing a carrier alone
 	 * proves nothing. A carrier that another store also lists is no one's
