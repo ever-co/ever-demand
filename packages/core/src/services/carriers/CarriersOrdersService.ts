@@ -32,11 +32,13 @@ import {
 } from 'rxjs/operators';
 import { throwError, of, Observable } from 'rxjs';
 import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseStatus';
+import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import {
 	isCarrierStatusTransitionAllowed,
 	notCancelledOrderFilter,
 } from '../orders/orderStatusTransitions';
 import { throwIfInvalidOrderIds } from '../../helpers/objectIds';
+import { TenantContext } from '../../tenant/tenant-context';
 
 /**
  * Carrier statuses of the orders a carrier is still working on. An order that
@@ -106,8 +108,33 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 					? OrderCarrierStatus.CarrierPickedUpOrder
 					: OrderCarrierStatus.CarrierSelectedOrder;
 
-				const competitionWarehouseIds =
+				let competitionWarehouseIds =
 					await this.getCarrierCompetitionWarehouseIds(orderIds);
+
+				// A carrier login takes only the orders the carrier app offers
+				// it (`GeoLocationsOrdersService.getOrdersForWork`): delivery
+				// orders their store has packed, of an active store. The
+				// write checks the order's own fields, so an order handed to
+				// the customer in between is not taken. An order this carrier
+				// already has stays its order. Admins (and the server's own
+				// calls) may still give a carrier any free order.
+				let offeredToCarriers = {};
+
+				if (TenantContext.actor()?.role === 'carrier') {
+					const activeWarehouseIds =
+						await this.getActiveWarehouseIds(orderIds);
+
+					offeredToCarriers = {
+						orderType: DeliveryType.Delivery,
+						warehouseStatus: OrderWarehouseStatus.PackagingFinished,
+						warehouse: { $in: activeWarehouseIds },
+					};
+					// the competition branch names its stores itself
+					competitionWarehouseIds = _.intersection(
+						competitionWarehouseIds,
+						activeWarehouseIds
+					);
+				}
 
 				// Only orders a carrier may still take: not cancelled, and free,
 				// already selected by this carrier, or selected by another
@@ -120,13 +147,17 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 						isDeleted: { $eq: false },
 						isCancelled: { $eq: false },
 						$or: [
-							{ carrierStatus: OrderCarrierStatus.NoCarrier },
+							{
+								...offeredToCarriers,
+								carrierStatus: OrderCarrierStatus.NoCarrier,
+							},
 							{
 								carrier: carrierId,
 								carrierStatus:
 									OrderCarrierStatus.CarrierSelectedOrder,
 							},
 							{
+								...offeredToCarriers,
 								warehouse: { $in: competitionWarehouseIds },
 								carrierStatus:
 									OrderCarrierStatus.CarrierSelectedOrder,
@@ -635,6 +666,34 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 		const warehouses = await this.warehousesService.find({
 			_id: { $in: warehouseIds },
 			carrierCompetition: true,
+		});
+
+		return warehouses.map((warehouse) => warehouse.id);
+	}
+
+	/**
+	 * Ids of the active stores (not deleted) among the stores of the given
+	 * orders: the stores whose orders the carrier app offers
+	 * (`GeoLocationsWarehousesService.getMerchants` with `activeOnly`).
+	 */
+	private async getActiveWarehouseIds(orderIds: string[]): Promise<string[]> {
+		const requestedOrders = await this.ordersService.find({
+			_id: { $in: orderIds },
+			isDeleted: { $eq: false },
+		});
+
+		const warehouseIds = _.uniq(
+			requestedOrders.map((order) => order.warehouseId)
+		);
+
+		if (warehouseIds.length === 0) {
+			return [];
+		}
+
+		const warehouses = await this.warehousesService.find({
+			_id: { $in: warehouseIds },
+			isActive: true,
+			isDeleted: { $eq: false },
 		});
 
 		return warehouses.map((warehouse) => warehouse.id);
