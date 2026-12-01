@@ -47,8 +47,7 @@ const storeManager = {
 const carrier = { roles: ['admin', 'carrier'] as any };
 /**
  * a carrier login on its own record and orders only: the first argument
- * (`carrierId`, or `id` of carrier.updateById) must be its id; admins on
- * every carrier of the tenant
+ * (`carrierId`) must be its id; admins on every carrier of the tenant
  */
 const ownCarrier = {
 	roles: ['admin', 'carrier'] as any,
@@ -75,13 +74,17 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'carrier.getAllActive': staffApps,
 	'carrier.register': storeManager,
 	'carrier.login': 'platform',
-	// the carrier app sets its own status and location; stores edit their
-	// carriers with the GraphQL updateCarrier (the merchant app)
+	// the carrier app sets its own status (Online or Offline only, never
+	// while Blocked: CarriersService.updateStatus) and location; stores edit
+	// their carriers with the GraphQL updateCarrier (the merchant app)
 	'carrier.updateStatus': ownCarrier,
-	'carrier.updateActivity': ownCarrier,
 	'carrier.updateEmail': ownCarrier,
 	'carrier.updateGeoLocation': ownCarrier,
-	'carrier.updateById': ownCarrier,
+	// admins only (the admin app): activity, status, numberOfDeliveries and
+	// isSharedCarrier are set by admins, not by the carrier itself, so a
+	// carrier cannot undo its deactivation or block (T-3003)
+	'carrier.updateActivity': admin,
+	'carrier.updateById': admin,
 
 	// devices of the shops
 	'device.get': 'public',

@@ -445,14 +445,20 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 		actor: { id: 'carrierA', role: 'warehouse' as const },
 	};
 
-	/** carrier listeners that change the carrier they name */
-	const writes = [
-		'carrier.updateActivity',
-		'carrier.updateById',
+	/**
+	 * admins only: activity and the whole record (isActive, status,
+	 * numberOfDeliveries, isSharedCarrier) are set by admins, not by the
+	 * carrier itself (T-3003)
+	 */
+	const adminWrites = ['carrier.updateActivity', 'carrier.updateById'];
+	/** the carrier app on its own record: status, email and location */
+	const ownWrites = [
 		'carrier.updateEmail',
 		'carrier.updateGeoLocation',
 		'carrier.updateStatus',
 	];
+	/** carrier listeners that change the carrier they name */
+	const writes = [...adminWrites, ...ownWrites];
 
 	it('covers every carrier listener but the reads, the login and the registration', () => {
 		expect(
@@ -472,7 +478,7 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 	});
 
 	it("lets a carrier login change its own record, never another carrier's", () => {
-		for (const key of writes) {
+		for (const key of ownWrites) {
 			const access = SOCKET_ACCESS[key];
 
 			expect([
@@ -489,6 +495,26 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 				key,
 				isAllowed(access, carrierA, [['carrierA'], { firstName: 'x' }]),
 			]).toEqual([key, false]);
+		}
+	});
+
+	it('keeps updateActivity and updateById to admins: a carrier login cannot reactivate or edit even its own record (T-3003)', () => {
+		for (const key of adminWrites) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierA', true]),
+			]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierA', { isActive: true }]),
+			]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierB', { isActive: true }]),
+			]).toEqual([key, false]);
+			expect([key, access]).toEqual([key, { roles: ['admin'] }]);
 		}
 	});
 
@@ -510,7 +536,7 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 		}
 	});
 
-	it('reads the carrier id from the first argument of each listener', () => {
+	it('reads the carrier id from the first argument of each listener a carrier login may call', () => {
 		const source = fs.readFileSync(
 			path.join(
 				__dirname,
@@ -524,16 +550,13 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 			'utf8',
 		);
 
-		for (const key of writes) {
+		for (const key of ownWrites) {
 			const method = key.split('.')[1];
 			const firstParam = new RegExp(
 				`@asyncListener\\(\\)\\s*async\\s+${method}\\s*\\(\\s*(\\w+)\\s*:\\s*(?:Carrier\\['id'\\]|string)\\s*,`,
 			).exec(source)?.[1];
 
-			expect([key, firstParam]).toEqual([
-				key,
-				method === 'updateById' ? 'id' : 'carrierId',
-			]);
+			expect([key, firstParam]).toEqual([key, 'carrierId']);
 		}
 	});
 });
