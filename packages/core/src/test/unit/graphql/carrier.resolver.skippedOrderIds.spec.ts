@@ -4,6 +4,9 @@ import 'reflect-metadata';
 // this unit test: only `updateCarrier()` is exercised, against stub services.
 jest.mock('../../../services/carriers', () => ({ CarriersService: class {} }));
 jest.mock('../../../services/devices', () => ({ DevicesService: class {} }));
+jest.mock('../../../services/warehouses', () => ({
+	WarehousesCarriersService: class {},
+}));
 
 import { CarrierResolver } from '../../../graphql/carriers/carrier.resolver';
 
@@ -22,7 +25,11 @@ describe('CarrierResolver.updateCarrier skippedOrderIds', () => {
 			update,
 		};
 
-		resolver = new CarrierResolver(carriersService as any, {} as any);
+		resolver = new CarrierResolver(
+			carriersService as any,
+			{} as any,
+			{} as any
+		);
 	});
 
 	it('rejects a bad skipped order id and names it', async () => {

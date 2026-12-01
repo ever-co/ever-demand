@@ -387,9 +387,13 @@ describe("a carrier login and another carrier's record", () => {
 		}
 	});
 
-	it('lets a store login edit a carrier with updateCarrier (the merchant app), but not over the carrier listeners', async () => {
+	it('lets a store login edit its own carrier with updateCarrier (the merchant app), but not over the carrier listeners', async () => {
 		const A = await carrierWithLogin();
-		const warehouse = await createWarehouse();
+		// its own carrier (T-3002): carrier-record-own-store.e2e-spec.ts
+		const warehouse = await createWarehouse(undefined, {
+			hasRestrictedCarriers: true,
+			usedCarriersIds: [A.carrierId],
+		});
 		const { warehouseLogin } = await gqlData<{
 			warehouseLogin: { token: string };
 		}>(

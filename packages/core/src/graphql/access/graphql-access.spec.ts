@@ -329,7 +329,11 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 		}
 	});
 
-	it('keeps the store access of today: updateCarrier and updateCarrierStatus (the merchant app), not the email or password', () => {
+	// The guard lets a store login call updateCarrier and updateCarrierStatus
+	// (the merchant app) with any carrier id: it cannot see which carriers a
+	// store has. CarrierResolver then allows the store's own carriers only
+	// (WarehousesCarriersService.getOwnCarrier, T-3002).
+	it("lets a store login reach updateCarrier and updateCarrierStatus (the merchant app; the resolver checks it is the store's own carrier), not the email or password", () => {
 		expect(
 			carrierRecordOps.map((op) => [
 				op,

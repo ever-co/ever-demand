@@ -45,19 +45,31 @@ describe('WarehousesCarriersService.updatePassword', () => {
 	// Listed only by the deleted warehouse.
 	const deletedWarehouseCarrierId = 'carrier-of-deleted-warehouse';
 
+	// Assigned to warehouse-1 by an admin (carriersIds), not added by it.
+	const assignedCarrierId = 'carrier-assigned';
+	// warehouse-2 lists it in carriersIds, warehouse-1 in usedCarriersIds.
+	const contestedAssignedCarrierId = 'carrier-contested-assigned';
+	// Listed only by warehouse-unrestricted, which has no restricted carriers.
+	const unrestrictedCarrierId = 'carrier-of-unrestricted-warehouse';
+
 	const warehouses: {
 		[id: string]: {
 			id: string;
 			isDeleted: boolean;
+			hasRestrictedCarriers: boolean;
+			carriersIds: string[];
 			usedCarriersIds: string[];
 		};
 	} = {
 		'warehouse-1': {
 			id: 'warehouse-1',
 			isDeleted: false,
+			hasRestrictedCarriers: true,
+			carriersIds: [assignedCarrierId],
 			usedCarriersIds: [
 				ownCarrierId,
 				contestedCarrierId,
+				contestedAssignedCarrierId,
 				sharedCarrierId,
 				deletedCarrierId,
 				missingCarrierId,
@@ -66,6 +78,8 @@ describe('WarehousesCarriersService.updatePassword', () => {
 		'warehouse-2': {
 			id: 'warehouse-2',
 			isDeleted: false,
+			hasRestrictedCarriers: true,
+			carriersIds: [contestedAssignedCarrierId],
 			usedCarriersIds: [otherCarrierId, contestedCarrierId],
 		},
 		// A deleted warehouse that still lists carriers. It must not be able
@@ -73,7 +87,18 @@ describe('WarehousesCarriersService.updatePassword', () => {
 		'warehouse-deleted': {
 			id: 'warehouse-deleted',
 			isDeleted: true,
+			hasRestrictedCarriers: true,
+			carriersIds: [ownCarrierId],
 			usedCarriersIds: [deletedWarehouseCarrierId, ownCarrierId],
+		},
+		// Lists a carrier but has no restricted carriers: the merchant app
+		// shows it no carriers.
+		'warehouse-unrestricted': {
+			id: 'warehouse-unrestricted',
+			isDeleted: false,
+			hasRestrictedCarriers: false,
+			carriersIds: [],
+			usedCarriersIds: [unrestrictedCarrierId],
 		},
 	};
 
@@ -114,18 +139,41 @@ describe('WarehousesCarriersService.updatePassword', () => {
 			isDeleted: false,
 			isSharedCarrier: false,
 		},
+		[assignedCarrierId]: {
+			id: assignedCarrierId,
+			isDeleted: false,
+			isSharedCarrier: false,
+		},
+		[contestedAssignedCarrierId]: {
+			id: contestedAssignedCarrierId,
+			isDeleted: false,
+			isSharedCarrier: false,
+		},
+		[unrestrictedCarrierId]: {
+			id: unrestrictedCarrierId,
+			isDeleted: false,
+			isSharedCarrier: false,
+		},
 	};
 
-	// Evaluates the one query shape updatePassword sends:
-	// { _id: { $ne: warehouseId }, usedCarriersIds: carrierId,
+	// Evaluates the one query shape updatePassword sends (getOwnCarrier):
+	// { _id: { $ne: warehouseId },
+	//   $or: [{ carriersIds: carrierId }, { usedCarriersIds: carrierId }],
 	//   isDeleted: { $ne: true } }
 	const countWarehouses = async (filter: any) => {
 		const keys = Object.keys(filter).sort().join(',');
+		const carrierId = filter.$or?.[0]?.carriersIds;
 
 		if (
-			keys !== '_id,isDeleted,usedCarriersIds' ||
+			keys !== '$or,_id,isDeleted' ||
 			filter.isDeleted.$ne !== true ||
-			typeof filter._id.$ne !== 'string'
+			typeof filter._id.$ne !== 'string' ||
+			typeof carrierId !== 'string' ||
+			JSON.stringify(filter.$or) !==
+				JSON.stringify([
+					{ carriersIds: carrierId },
+					{ usedCarriersIds: carrierId },
+				])
 		) {
 			throw new Error(
 				`Unexpected count filter ${JSON.stringify(filter)}`
@@ -138,7 +186,8 @@ describe('WarehousesCarriersService.updatePassword', () => {
 				(w) =>
 					w.id !== filter._id.$ne &&
 					w.isDeleted !== true &&
-					w.usedCarriersIds.indexOf(filter.usedCarriersIds) !== -1
+					(w.carriersIds.indexOf(carrierId) !== -1 ||
+						w.usedCarriersIds.indexOf(carrierId) !== -1)
 			).length;
 	};
 
@@ -264,11 +313,15 @@ describe('WarehousesCarriersService.updatePassword', () => {
 		warehouses['warehouse-victim'] = {
 			id: 'warehouse-victim',
 			isDeleted: false,
+			hasRestrictedCarriers: true,
+			carriersIds: [],
 			usedCarriersIds: [victimId],
 		};
 		warehouses['warehouse-alias'] = {
 			id: 'warehouse-alias',
 			isDeleted: false,
+			hasRestrictedCarriers: true,
+			carriersIds: [],
 			usedCarriersIds: [aliasId],
 		};
 		carriers[victimId] = {
@@ -289,6 +342,18 @@ describe('WarehousesCarriersService.updatePassword', () => {
 		}
 	});
 
+	it('refuses a carrier that another warehouse lists in its carriersIds', async () => {
+		await expectRefused(warehouse1Token, contestedAssignedCarrierId);
+		await expectRefused(warehouse2Token, contestedAssignedCarrierId);
+	});
+
+	it('refuses a warehouse without restricted carriers, even for a carrier only it lists', async () => {
+		await expectRefused(
+			sign({ id: 'warehouse-unrestricted', role: 'warehouse' }),
+			unrestrictedCarrierId
+		);
+	});
+
 	it("saves the password for the warehouse's own carrier", async () => {
 		await expect(
 			service.updatePassword(
@@ -302,10 +367,156 @@ describe('WarehousesCarriersService.updatePassword', () => {
 		// warehouse that still lists this carrier does not block the reset.
 		expect(warehousesService.count).toHaveBeenCalledWith({
 			_id: { $ne: 'warehouse-1' },
-			usedCarriersIds: ownCarrierId,
+			$or: [
+				{ carriersIds: ownCarrierId },
+				{ usedCarriersIds: ownCarrierId },
+			],
 			isDeleted: { $ne: true },
 		});
 		expect(savePassword).toHaveBeenCalledTimes(1);
 		expect(savePassword).toHaveBeenCalledWith(ownCarrierId, 'new-password');
+	});
+
+	it('saves the password for a carrier an admin assigned to the warehouse (carriersIds)', async () => {
+		await expect(
+			service.updatePassword(
+				assignedCarrierId,
+				'new-password',
+				warehouse1Token
+			)
+		).resolves.toBeUndefined();
+
+		expect(savePassword).toHaveBeenCalledWith(
+			assignedCarrierId,
+			'new-password'
+		);
+	});
+});
+
+/**
+ * The store-ownership check updatePassword shares with the GraphQL
+ * updateCarrier and updateCarrierStatus of a store login (T-3002).
+ */
+describe('WarehousesCarriersService.getOwnCarrier', () => {
+	const own = { id: 'carrier-own', isDeleted: false, isSharedCarrier: false };
+	const shared = {
+		id: 'carrier-shared',
+		isDeleted: false,
+		isSharedCarrier: true,
+	};
+	const removed = {
+		id: 'carrier-removed',
+		isDeleted: true,
+		isSharedCarrier: false,
+	};
+	const victimId = '5f1e2d3c4b5a69788796a5b4';
+	const victim = { id: victimId, isDeleted: false, isSharedCarrier: false };
+	const carriers = [own, shared, removed, victim];
+
+	const store = (fields: Record<string, unknown> = {}) => ({
+		id: 'warehouse-1',
+		isDeleted: false,
+		hasRestrictedCarriers: true,
+		carriersIds: [] as string[],
+		usedCarriersIds: [] as string[],
+		...fields,
+	});
+
+	const serviceFor = (
+		warehouse: ReturnType<typeof store> | null,
+		otherStoresListing = 0
+	) => {
+		const count = jest.fn(async () => otherStoresListing);
+		const service = new WarehousesCarriersService(
+			{
+				// the id is cast to an ObjectId, whose hex is case-insensitive
+				getCurrent: jest.fn(
+					async (id: string) =>
+						carriers.find(
+							(c) => c.id === String(id).toLowerCase()
+						) || null
+				),
+			} as any,
+			{ getCurrent: jest.fn(async () => warehouse), count } as any,
+			((config) => {
+				const auth = new AuthService<any>();
+				auth.setConfig(config);
+				return auth;
+			}) as any
+		);
+
+		return { service, count };
+	};
+
+	it('finds a carrier the store lists in usedCarriersIds or carriersIds', async () => {
+		for (const fields of [
+			{ usedCarriersIds: [own.id] },
+			{ carriersIds: [own.id] },
+		]) {
+			const { service, count } = serviceFor(store(fields));
+
+			await expect(
+				service.getOwnCarrier('warehouse-1', own.id)
+			).resolves.toBe(own);
+			expect(count).toHaveBeenCalledWith({
+				_id: { $ne: 'warehouse-1' },
+				$or: [{ carriersIds: own.id }, { usedCarriersIds: own.id }],
+				isDeleted: { $ne: true },
+			});
+		}
+	});
+
+	it('leaves shared carriers to the caller (updatePassword refuses them)', async () => {
+		const { service } = serviceFor(store({ usedCarriersIds: [shared.id] }));
+
+		await expect(
+			service.getOwnCarrier('warehouse-1', shared.id)
+		).resolves.toBe(shared);
+	});
+
+	it("finds nothing for a carrier that is not only this store's own", async () => {
+		const cases: [ReturnType<typeof store> | null, number, unknown][] = [
+			// no store, or a deleted one
+			[null, 0, own.id],
+			[store({ usedCarriersIds: [own.id], isDeleted: true }), 0, own.id],
+			// not listed, or listed without restricted carriers
+			[store(), 0, own.id],
+			[
+				store({
+					usedCarriersIds: [own.id],
+					hasRestrictedCarriers: false,
+				}),
+				0,
+				own.id,
+			],
+			// another store (not deleted) lists it too
+			[store({ usedCarriersIds: [own.id] }), 1, own.id],
+			// removed, or missing
+			[store({ usedCarriersIds: [removed.id] }), 0, removed.id],
+			[
+				store({ usedCarriersIds: ['carrier-missing'] }),
+				0,
+				'carrier-missing',
+			],
+			// an upper-case spelling of another store's carrier id
+			[
+				store({ usedCarriersIds: [victimId.toUpperCase()] }),
+				0,
+				victimId.toUpperCase(),
+			],
+			// not a plain id
+			[store({ usedCarriersIds: [own.id] }), 0, [own.id]],
+			[store({ usedCarriersIds: [own.id] }), 0, { $ne: null }],
+		];
+
+		for (const [warehouse, others, carrierId] of cases) {
+			const { service } = serviceFor(warehouse, others);
+
+			expect([
+				warehouse,
+				carrierId,
+				await service.getOwnCarrier('warehouse-1', carrierId as any),
+			]).toEqual([warehouse, carrierId, null]);
+		}
 	});
 });
