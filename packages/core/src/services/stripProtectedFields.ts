@@ -22,6 +22,9 @@ const PROTECTED_FIELDS: ReadonlyArray<string> = [
 	// the Stripe customer holds the saved cards: written by addPaymentMethod only
 	// (a client that set another customer's id could list and charge their cards)
 	'stripeCustomerId',
+	// the store that owns a carrier: set by CarriersService.register from the
+	// store login only (a client that set it could take over any carrier)
+	'ownerWarehouseId',
 ];
 
 function isProtectedKey(key: string): boolean {

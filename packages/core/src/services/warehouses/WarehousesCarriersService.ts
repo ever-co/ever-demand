@@ -16,6 +16,7 @@ import * as _ from 'lodash';
 import IWarehouseCarriersRouter from '@modules/server.common/routers/IWarehouseCarriersRouter';
 import { env } from '../../env';
 import { AuthService, AuthServiceFactory } from '../auth';
+import { isObjectIdHexString } from '../../helpers/objectIds';
 
 class NoWarehouseRestrictedCarriersError extends Error {
 	constructor() {
@@ -89,22 +90,24 @@ export class WarehousesCarriersService implements IWarehouseCarriersRouter {
 	 * check who is asking (updatePassword its token, CarrierResolver the
 	 * login) and pass the store of that login.
 	 *
-	 * A store's own carrier is one its carriersIds (assigned by an admin) or
-	 * usedCarriersIds (added by the merchant app) list with the exact id,
-	 * while the store has restricted carriers (the merchant app shows no
-	 * carriers otherwise), that no other store (not deleted) lists in either,
-	 * and that exists and is not removed.
+	 * A store's own carrier is one an admin assigned to it (its carriersIds
+	 * lists the exact id) or one its login registered (the carrier's
+	 * ownerWarehouseId, set by CarriersService.register), while the store has
+	 * restricted carriers (the merchant app shows no carriers otherwise),
+	 * that no other store (not deleted) lists in carriersIds or
+	 * usedCarriersIds, and that exists and is not removed.
 	 *
 	 * Shared carriers (isSharedCarrier) are not refused here: the merchant app
 	 * edits that flag on its own carrier. A caller that must refuse them checks
 	 * it itself, as updatePassword does.
 	 *
-	 * Stores can write their own carriersIds and usedCarriersIds
-	 * (warehouse.register and warehouse.save), so listing a carrier alone
-	 * proves nothing. A carrier that another store also lists is no one's
-	 * own. Known gap: a carrier that no store lists yet can still be claimed
-	 * by listing it. Closing that needs a server-set owner on
-	 * warehouse.register/save.
+	 * A store writes its own usedCarriersIds (warehouse.save; the merchant
+	 * app's "existing carriers" adds any active carrier there), so being
+	 * listed there gives no right to a carrier: a store could claim any
+	 * carrier no other store listed and then edit, re-password or remove it
+	 * (T-3025). A store login can not add to its carriersIds
+	 * (WarehousesService._save), and the owner is never taken from a client.
+	 * A carrier that another store also lists is no one's own.
 	 *
 	 * @param {Warehouse['id']} warehouseId - the store of the caller's login
 	 * @param {Carrier['id']} carrierId
@@ -124,30 +127,22 @@ export class WarehousesCarriersService implements IWarehouseCarriersRouter {
 		if (
 			warehouse == null ||
 			warehouse.isDeleted ||
-			!warehouse.hasRestrictedCarriers ||
-			!(
-				_.includes(warehouse.carriersIds, carrierId) ||
-				_.includes(warehouse.usedCarriersIds, carrierId)
-			)
+			!warehouse.hasRestrictedCarriers
 		) {
 			return null;
 		}
 
-		// `carrierId` matched an entry of the store's lists above, so it is a
-		// plain id string and safe to put in a query.
-		const otherWarehousesListing = await this.warehousesService.count({
-			_id: { $ne: warehouse.id },
-			$or: [{ carriersIds: carrierId }, { usedCarriersIds: carrierId }],
-			isDeleted: { $ne: true },
-		});
+		const isAssigned = _.includes(warehouse.carriersIds, carrierId);
 
-		if (otherWarehousesListing > 0) {
+		// Any other id may be the store's own only as a carrier id: the
+		// ObjectId cast of the lookup below throws for anything else.
+		if (!isAssigned && !isObjectIdHexString(carrierId)) {
 			return null;
 		}
 
 		const carrier = await this.carriersService.getCurrent(carrierId);
 
-		// The checks above compare `carrierId` as an exact string against the
+		// The checks here compare `carrierId` as an exact string against the
 		// stores' lists, but getCurrent casts it to an ObjectId, whose hex is
 		// case-insensitive. Without this, a store that lists the victim's id
 		// in upper case passes them (the victim's store lists it in lower
@@ -160,15 +155,35 @@ export class WarehousesCarriersService implements IWarehouseCarriersRouter {
 			return null;
 		}
 
+		if (
+			!isAssigned &&
+			(carrier.ownerWarehouseId == null ||
+				String(carrier.ownerWarehouseId) !== String(warehouse.id))
+		) {
+			return null;
+		}
+
+		// `carrierId` is an entry of the store's carriersIds or the canonical
+		// id of a carrier, so a plain id string and safe to put in a query.
+		const otherWarehousesListing = await this.warehousesService.count({
+			_id: { $ne: warehouse.id },
+			$or: [{ carriersIds: carrierId }, { usedCarriersIds: carrierId }],
+			isDeleted: { $ne: true },
+		});
+
+		if (otherWarehousesListing > 0) {
+			return null;
+		}
+
 		return carrier;
 	}
 
 	/**
 	 * Update the password of a carrier that only the calling merchant uses.
 	 * Refused unless `token` is a valid merchant ('warehouse') login token,
-	 * the carrier is that merchant's own (getOwnCarrier: listed by it and by
-	 * no other merchant, the canonical id, not removed) and it is not a
-	 * shared carrier.
+	 * the carrier is that merchant's own (getOwnCarrier: assigned to it by an
+	 * admin or registered by its login, listed by no other merchant, the
+	 * canonical id, not removed) and it is not a shared carrier.
 	 *
 	 * Every refusal throws the same error, so a caller learns nothing about
 	 * which check failed.

@@ -7,6 +7,7 @@ import { of } from 'rxjs';
 const mockDb = {
 	update: jest.fn(),
 	get: jest.fn(),
+	create: jest.fn(),
 };
 
 jest.mock('@pyro/io', () => ({
@@ -23,6 +24,9 @@ jest.mock('@pyro/db-server', () => ({
 		get(id) {
 			return mockDb.get(id);
 		}
+		create(createObject) {
+			return mockDb.create(createObject);
+		}
 	},
 }));
 jest.mock('../../../env', () => ({
@@ -34,6 +38,7 @@ jest.mock('../../../helpers/Log', () => ({
 jest.mock('../../../services/auth', () => ({}));
 
 import { CarriersService } from '../../../services/carriers/CarriersService';
+import { TenantContext, TenantCtx } from '../../../tenant/tenant-context';
 
 describe('CarriersService.updateById protected fields', () => {
 	const carrierId = 'carrier-1';
@@ -49,12 +54,13 @@ describe('CarriersService.updateById protected fields', () => {
 		service = new CarriersService((() => ({})) as any);
 	});
 
-	it('does not write hash, isBanned, isDeleted or a $ operator', async () => {
+	it('does not write hash, isBanned, isDeleted, the owner store or a $ operator', async () => {
 		await service.updateById(carrierId, {
 			firstName: 'New',
 			hash: 'h',
 			isBanned: false,
 			isDeleted: false,
+			ownerWarehouseId: 'store-2',
 			$set: { hash: 'h' },
 		} as any);
 
@@ -90,5 +96,74 @@ describe('CarriersService.updateById protected fields', () => {
 			carrierId,
 			{ firstName: 'New', phone: '555', isActive: true },
 		]);
+	});
+});
+
+/**
+ * A store login owns the carriers it registers (the merchant app's "add a
+ * new carrier"): WarehousesCarriersService.getOwnCarrier lets it edit,
+ * re-password and remove them. The owner is set by the server only; a client
+ * that set it could take over any carrier (T-3025).
+ */
+describe('CarriersService.register sets the owner store', () => {
+	const tenantId = '0000000000000000000000aa';
+	const storeLogin: TenantCtx = {
+		tenantId,
+		actor: { id: 'store-1', role: 'warehouse' },
+	};
+	const adminLogin: TenantCtx = {
+		tenantId,
+		actor: { id: 'admin-1', role: 'admin', tenantRole: 'admin' },
+	};
+	const carrierLogin: TenantCtx = {
+		tenantId,
+		actor: { id: 'carrier-1', role: 'carrier' },
+	};
+	const input = {
+		carrier: {
+			firstName: 'Nora',
+			lastName: 'New',
+			username: 'nora',
+			// never taken from the caller
+			ownerWarehouseId: 'store-2',
+		},
+	} as any;
+
+	let service: CarriersService;
+
+	beforeEach(() => {
+		mockDb.create.mockReset();
+		mockDb.create.mockImplementation(async (obj) => obj);
+
+		service = new CarriersService((() => ({})) as any);
+	});
+
+	it("sets the owner to a store login's store, whatever the input says", async () => {
+		await TenantContext.run(storeLogin, () => service.register(input));
+
+		expect(mockDb.create.mock.calls).toEqual([
+			[
+				{
+					firstName: 'Nora',
+					lastName: 'New',
+					username: 'nora',
+					ownerWarehouseId: 'store-1',
+				},
+			],
+		]);
+	});
+
+	it('sets no owner for admins, other logins and the server, and drops the one in the input', async () => {
+		for (const ctx of [adminLogin, carrierLogin, undefined]) {
+			mockDb.create.mockClear();
+
+			await (ctx
+				? TenantContext.run(ctx, () => service.register(input))
+				: service.register(input));
+
+			expect(mockDb.create.mock.calls).toEqual([
+				[{ firstName: 'Nora', lastName: 'New', username: 'nora' }],
+			]);
+		}
 	});
 });

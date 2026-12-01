@@ -91,13 +91,26 @@ export class CarriersService extends DBService<Carrier>
 		return this.getMultiple(carriersIdsToReturn);
 	}
 
+	/**
+	 * A store login (the merchant app's "add a new carrier") owns the carrier
+	 * it registers: ownerWarehouseId is set to its store, so it may edit,
+	 * re-password and remove that carrier
+	 * (WarehousesCarriersService.getOwnCarrier). A carrier an admin registers
+	 * has no owner; an admin assigns it to stores through their carriersIds.
+	 * The owner is never taken from the input (stripProtectedFields).
+	 */
 	@asyncListener()
 	async register(input: ICarrierRegistrationInput) {
 		throwIfInvalidSkippedOrderIds(input.carrier);
 
+		const actor = TenantContext.actor();
+
 		const carrier = await super.create({
 			// server-side fields are never taken from the caller
 			...(stripProtectedFields(input.carrier, { create: true }) as typeof input.carrier),
+			...(actor?.role === 'warehouse'
+				? { ownerWarehouseId: actor.id }
+				: {}),
 			...(input.password
 				? {
 						hash: await this.authService.getPasswordHash(

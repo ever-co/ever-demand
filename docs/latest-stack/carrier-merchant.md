@@ -208,8 +208,10 @@ carrier is sent straight to them.
   carriers page listed only `usedCarriersIds`, so carriers an admin assigned through
   `carriersIds` never showed). Ported client-side in the merchant app (both lists, live, deleted
   carriers dropped; removing a carrier clears both lists). Not ported: moving merchant-added
-  carriers to `carriersIds` (the core lane's carrier-password authorization keys on
-  `usedCarriersIds`) and the carrier app saving whole warehouses on "take work" (unsafe).
+  carriers to `carriersIds` (a store login may only remove ids from `carriersIds`, which an admin
+  assigns; a carrier the merchant app registers is the store's own through its server-set
+  `ownerWarehouseId` instead, and `usedCarriersIds` alone gives no right to edit it, T-3025) and
+  the carrier app saving whole warehouses on "take work" (unsafe).
 
 ## Held back
 

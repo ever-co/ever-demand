@@ -26,6 +26,60 @@ import { env } from '../../env';
 import { AuthService, AuthServiceFactory } from '../auth';
 import { v1 as uuid } from 'uuid';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
+import { TenantContext } from '../../tenant/tenant-context';
+
+function storeLoginAddsCarriersError(): Error {
+	return new Error(
+		'Not allowed: a store login can not add carriers to its carriersIds, only an admin assigns them'
+	);
+}
+
+/**
+ * carriersIds lists the carriers an admin assigned to a store, and the
+ * store's login edits, re-passwords and removes each of them
+ * (WarehousesCarriersService.getOwnCarrier). So a store login (the merchant
+ * app, whose "delete carrier" drops one) may remove ids from the list but
+ * never add one, or it could take over any carrier of the tenant (T-3025).
+ *
+ * For a store login's `update` that writes carriersIds: the ids it keeps,
+ * every one of which the store must still list when the write lands. Empty
+ * when there is nothing to check: admins and the server's own calls (no
+ * login) set the list freely, and an update without carriersIds, or one that
+ * empties it, adds nothing. Throws for a dotted path into the list (such as
+ * `carriersIds.0`, which writes one entry) and for a value that is not a list
+ * of id strings (Mongoose casts `'id'` or `[{ _id: 'id' }]` to a list with
+ * that id).
+ */
+function carriersIdsKeptByStoreLogin(
+	update: Record<string, unknown>
+): string[] {
+	if (TenantContext.actor()?.role !== 'warehouse') {
+		return [];
+	}
+
+	const keys = Object.keys(update).filter(
+		(key) => key.split('.')[0] === 'carriersIds'
+	);
+
+	if (keys.some((key) => key !== 'carriersIds')) {
+		throw storeLoginAddsCarriersError();
+	}
+
+	const carriersIds = update.carriersIds;
+
+	if (carriersIds == null) {
+		return [];
+	}
+
+	if (
+		!Array.isArray(carriersIds) ||
+		carriersIds.some((id) => typeof id !== 'string')
+	) {
+		throw storeLoginAddsCarriersError();
+	}
+
+	return _.uniq(carriersIds as string[]);
+}
 
 /**
  * Warehouses Service
@@ -335,6 +389,9 @@ export class WarehousesService extends DBService<Warehouse>
 	 * change only through the warehouse-products listeners (add, remove,
 	 * saveUpdated, ...), each with one write MongoDB checks.
 	 *
+	 * A store login (TenantContext) may drop carriers from the store's
+	 * carriersIds but never add one (carriersIdsKeptByStoreLogin).
+	 *
 	 * @param {Warehouse} warehouse
 	 * @returns {Promise<Warehouse>} the store as stored after the write
 	 * @memberof WarehousesService
@@ -350,7 +407,27 @@ export class WarehousesService extends DBService<Warehouse>
 			}
 		}
 
-		return this.update(warehouse.id, update as Partial<Warehouse>);
+		const keptCarriersIds = carriersIdsKeptByStoreLogin(update);
+
+		if (keptCarriersIds.length === 0) {
+			return this.update(warehouse.id, update as Partial<Warehouse>);
+		}
+
+		// One write that matches only while the store still lists every
+		// carrier the caller keeps, so not one an admin removed meanwhile.
+		const saved = await this.updateOne(
+			{
+				_id: this.getObjectId(warehouse.id),
+				carriersIds: { $all: keptCarriersIds },
+			} as any,
+			update as Partial<Warehouse>
+		);
+
+		if (saved == null) {
+			throw storeLoginAddsCarriersError();
+		}
+
+		return saved;
 	}
 
 	/**
