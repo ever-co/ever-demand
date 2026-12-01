@@ -11,6 +11,7 @@ import OrderStatus from '@modules/server.common/enums/OrderStatus';
 import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseStatus';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { ObjectId } from 'mongodb';
+import { isObjectIdHexString } from '../../helpers/objectIds';
 
 export type OrdersFilterModes =
 	| 'ready'
@@ -98,6 +99,13 @@ export class WarehouseOrdersResolver {
 		_,
 		{ storeId, userId }: { storeId: string; userId: string }
 	) {
+		// `new ObjectId()` would fail with a BSON error (T-3045)
+		if (!isObjectIdHexString(userId)) {
+			throw new Error(
+				`Invalid user id '${userId}': expected a 24-character hex ObjectId string`,
+			);
+		}
+
 		const res = await this._ordersService.Model.updateMany(
 			{
 				'user._id': new ObjectId(userId),

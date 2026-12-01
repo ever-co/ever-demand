@@ -38,6 +38,7 @@ jest.mock('stripe', () => ({
 
 import { OrdersService } from '../../../services/orders/OrdersService';
 import { OrderResolver } from '../../../graphql/orders/order.resolver';
+import { WarehouseOrdersResolver } from '../../../graphql/warehouses-orders/warehouses-orders.resolver';
 
 const TENANT = '0000000000000000000000aa';
 const STORE_A = '00000000000000000000000a';
@@ -52,13 +53,20 @@ const staffAdmin: TenantCtx = {
 	actor: { id: 'admin1', role: 'admin', tenantRole: 'staff' },
 };
 
-/** The execution context Nest gives the guard for a root field of Mutation. */
-function mutation(fieldName: string, args: Record<string, unknown>) {
+/**
+ * The execution context Nest gives the guard for a root field of Mutation
+ * (or of `parentType`).
+ */
+function mutation(
+	fieldName: string,
+	args: Record<string, unknown>,
+	parentType: 'Query' | 'Mutation' = 'Mutation',
+) {
 	const resolverArgs = [
 		undefined,
 		args,
 		{},
-		{ fieldName, parentType: { name: 'Mutation' } },
+		{ fieldName, parentType: { name: parentType } },
 	];
 
 	return {
@@ -237,6 +245,82 @@ describe("a store login and another store's orders over GraphQL (T-2967)", () =>
 			expect(stored.warehouseStatus).toBe(
 				OrderWarehouseStatus.PackagingFinished,
 			);
+		},
+	);
+});
+
+/**
+ * removeUserOrders soft-deletes every order a customer has at the store of
+ * its `storeId` argument (the merchant app's customers page sends its own
+ * store). It checked the role only, so store A's login could hide store B's
+ * orders of that customer from store B's lists and the customer's history
+ * (T-3045). A store login runs it on its own store only; admins on every
+ * store of the tenant.
+ */
+describe("a store login and another store's customer orders: removeUserOrders (T-3045)", () => {
+	const USER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
+	let updateMany: jest.Mock;
+	let resolver: WarehouseOrdersResolver;
+
+	beforeEach(() => {
+		updateMany = jest.fn(() => ({
+			exec: async () => ({ matchedCount: 2, modifiedCount: 2 }),
+		}));
+		const orders = { Model: { updateMany } } as any;
+		resolver = new WarehouseOrdersResolver({} as any, orders);
+	});
+
+	/** The guard, then the resolver, in the login's context, as Nest runs them. */
+	function removeUserOrders(ctx: TenantCtx, args: Record<string, unknown>) {
+		return TenantContext.run(ctx, () => {
+			new GraphQLAccessGuard().canActivate(
+				mutation('removeUserOrders', args, 'Query'),
+			);
+
+			return resolver.removeUserOrders(undefined, args as any);
+		});
+	}
+
+	it("refuses store A's login on store B's id and soft-deletes nothing", () => {
+		expect(() =>
+			removeUserOrders(storeA, { storeId: STORE_B, userId: USER_ID }),
+		).toThrow(new ForbiddenException('Not allowed: removeUserOrders'));
+
+		expect(updateMany).not.toHaveBeenCalled();
+	});
+
+	it('refuses the store when the store id is missing or not a plain id', () => {
+		for (const storeId of [undefined, [STORE_A], { id: STORE_A }]) {
+			expect(() =>
+				removeUserOrders(storeA, { storeId, userId: USER_ID }),
+			).toThrow(new ForbiddenException('Not allowed: removeUserOrders'));
+		}
+
+		expect(updateMany).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[
+			'store B, on its own id',
+			{ tenantId: TENANT, actor: { id: STORE_B, role: 'warehouse' } },
+		],
+		['an admin, on any store of the tenant', staffAdmin],
+	] as [string, TenantCtx][])(
+		"lets %s soft-delete store B's orders of the customer",
+		async (_who, ctx) => {
+			await expect(
+				removeUserOrders(ctx, { storeId: STORE_B, userId: USER_ID }),
+			).resolves.toEqual({ number: 2, modified: 2 });
+
+			expect(updateMany).toHaveBeenCalledTimes(1);
+			const [filter, update] = updateMany.mock.calls[0];
+			expect(filter).toEqual({
+				'user._id': expect.anything(),
+				warehouse: STORE_B,
+				isDeleted: false,
+			});
+			expect(String(filter['user._id'])).toBe(USER_ID);
+			expect(update).toEqual({ isDeleted: true });
 		},
 	);
 });
