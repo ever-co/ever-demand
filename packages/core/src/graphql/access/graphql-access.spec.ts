@@ -181,6 +181,14 @@ const carrierRecordOps = [
 	'updateCarrierPassword',
 	'updateCarrierStatus',
 ];
+/**
+ * the ones a carrier login may call on its own record: updateCarrier writes
+ * isActive, status, numberOfDeliveries and isSharedCarrier, which admins set,
+ * not the carrier itself (T-3003)
+ */
+const carrierOwnRecordOps = carrierRecordOps.filter(
+	(op) => op !== 'updateCarrier',
+);
 
 describe("store product writes: a store's own store only (T-2963)", () => {
 	const t = '0000000000000000000000aa';
@@ -254,7 +262,7 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 			([, access]) => typeof access === 'object' && access.ownRecord,
 		);
 		expect(own.map(([op]) => op).sort()).toEqual(
-			[...ops, ...carrierRecordOps].sort(),
+			[...ops, ...carrierOwnRecordOps].sort(),
 		);
 
 		for (const [op, access] of own) {
@@ -292,7 +300,7 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 	};
 
 	it("lets a carrier login change its own record, never another carrier's", () => {
-		for (const op of carrierRecordOps) {
+		for (const op of carrierOwnRecordOps) {
 			const access = GRAPHQL_ACCESS[op];
 
 			expect([
@@ -314,6 +322,15 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 				isAllowed(access, carrierA, { carrierId: 'carrierA' }),
 			]).toEqual([op, false]);
 		}
+	});
+
+	it('keeps updateCarrier from carrier logins, even on their own record: admins and stores only (T-3003)', () => {
+		const access = GRAPHQL_ACCESS.updateCarrier;
+
+		expect(isAllowed(access, carrierA, { id: 'carrierA' })).toBe(false);
+		expect(isAllowed(access, carrierA, { id: 'carrierB' })).toBe(false);
+		expect(isAllowed(access, staff, { id: 'carrierA' })).toBe(true);
+		expect(isAllowed(access, store, { id: 'carrierA' })).toBe(true);
 	});
 
 	it('lets admins (any tenant role) change every carrier of their tenant, and no customer', () => {

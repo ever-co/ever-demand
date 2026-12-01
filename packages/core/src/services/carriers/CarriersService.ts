@@ -25,6 +25,7 @@ import { AuthService, AuthServiceFactory } from '../auth';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
 import { stripProtectedFields } from '../stripProtectedFields';
+import { TenantContext } from '../../tenant/tenant-context';
 
 @injectable()
 @routerName('carrier')
@@ -135,13 +136,49 @@ export class CarriersService extends DBService<Carrier>
 		};
 	}
 
+	/**
+	 * Admins (and the server's own calls) set any status: Blocked bans a
+	 * carrier from work, and only they lift it. A carrier login (the carrier
+	 * app, also through the GraphQL updateCarrierStatus) starts and stops
+	 * working only: Online or Offline, and never while it is Blocked (T-3003).
+	 * That write matches a carrier that is not Blocked, so a block that lands
+	 * after the checks is not overwritten either.
+	 */
 	@asyncListener()
 	async updateStatus(
 		carrierId: Carrier['id'],
 		status: CarrierStatus
 	): Promise<Carrier> {
 		await this.throwIfNotExists(carrierId);
-		return super.update(carrierId, { status });
+
+		if (TenantContext.actor()?.role !== 'carrier') {
+			return super.update(carrierId, { status });
+		}
+
+		if (
+			status !== CarrierStatus.Online &&
+			status !== CarrierStatus.Offline
+		) {
+			throw new Error(
+				'Not allowed: a carrier login sets its own status to Online or Offline only'
+			);
+		}
+
+		const carrier = await super.updateOne(
+			{
+				_id: this.getObjectId(carrierId),
+				status: { $ne: CarrierStatus.Blocked },
+			} as any,
+			{ status }
+		);
+
+		if (carrier == null) {
+			throw new Error(
+				`Not allowed: carrier ${carrierId} is blocked, only an admin unblocks it`
+			);
+		}
+
+		return carrier;
 	}
 
 	@asyncListener()

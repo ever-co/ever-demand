@@ -114,7 +114,10 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	registerCarrier: storeManager,
 	removeCarrier: storeManager,
 	removeCarriersByIds: storeManager,
-	updateCarrier: staffAppsOwnCarrier,
+	// admins and stores (the merchant app), not carrier logins: it writes
+	// isActive, status, numberOfDeliveries and isSharedCarrier, which admins
+	// set, so a carrier could undo its own block or deactivation (T-3003)
+	updateCarrier: store,
 	updateCarrierEmail: ownCarrier,
 	updateCarrierPassword: ownCarrier,
 	updateCarrierStatus: staffAppsOwnCarrier,
