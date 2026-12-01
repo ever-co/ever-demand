@@ -90,17 +90,38 @@ describe('WarehousesProductsService refuses an invalid quantity before any write
 		expect(warehousesService.getCurrent).not.toHaveBeenCalled();
 	});
 
-	it.each(methods)('%s(2) still reaches the write', async (method) => {
-		const warehousesService = {
-			updateOne: jest.fn().mockResolvedValue({
-				products: [{ productId: PRODUCT_ID }],
-			}),
-			getCurrent: jest.fn(),
-		};
-		const service = new WarehousesProductsService(warehousesService as any);
+	// the counter each method writes, and the sign of its change
+	const writes = {
+		increaseCount: ['products.$.count', 1],
+		increaseSoldCount: ['products.$.soldCount', 1],
+		decreaseCount: ['products.$.count', -1],
+		decreaseSoldCount: ['products.$.soldCount', -1],
+	} as const;
 
-		await service[method](STORE_ID, PRODUCT_ID, 2);
+	it.each(methods)(
+		'%s of 0 and of 2 still reaches the write, with the right sign',
+		async (method) => {
+			const [path, sign] = writes[method];
 
-		expect(warehousesService.updateOne).toHaveBeenCalledTimes(1);
-	});
+			for (const count of [0, 2]) {
+				const warehousesService = {
+					updateOne: jest.fn().mockResolvedValue({
+						products: [{ productId: PRODUCT_ID }],
+					}),
+					getCurrent: jest.fn(),
+				};
+				const service = new WarehousesProductsService(
+					warehousesService as any
+				);
+
+				await service[method](STORE_ID, PRODUCT_ID, count);
+
+				expect(warehousesService.updateOne).toHaveBeenCalledTimes(1);
+				const [, update] = warehousesService.updateOne.mock.calls[0];
+				// 0 is written as -0 by a decrease: compare the amounts
+				expect(Object.keys(update.$inc)).toEqual([path]);
+				expect(update.$inc[path] + 0).toBe(sign * count + 0);
+			}
+		}
+	);
 });
