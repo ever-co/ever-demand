@@ -245,6 +245,41 @@ export const notCancelledOrderFilter = {
 };
 
 /**
+ * Mongo filter for an order whose carrier status is still `status`, the one a
+ * status change read and checked its transition against. Its write then
+ * matches nothing when another call changed the status after that read, so
+ * it can not overwrite a final status or repeat its side effects. A missing
+ * status reads as NoCarrier, so NoCarrier matches a missing field too.
+ */
+export function carrierStatusReadFilter(status: OrderCarrierStatus): {
+	carrierStatus: OrderCarrierStatus | { $in: (OrderCarrierStatus | null)[] };
+} {
+	return {
+		carrierStatus:
+			status === OrderCarrierStatus.NoCarrier
+				? { $in: [OrderCarrierStatus.NoCarrier, null] }
+				: status,
+	};
+}
+
+/**
+ * Mongo filter for an order whose store status is still `status`, the one a
+ * status change read (see `carrierStatusReadFilter`). A missing status reads
+ * as NoStatus, so NoStatus matches a missing field too.
+ */
+export function warehouseStatusReadFilter(status: OrderWarehouseStatus): {
+	warehouseStatus:
+		OrderWarehouseStatus | { $in: (OrderWarehouseStatus | null)[] };
+} {
+	return {
+		warehouseStatus:
+			status === OrderWarehouseStatus.NoStatus
+				? { $in: [OrderWarehouseStatus.NoStatus, null] }
+				: status,
+	};
+}
+
+/**
  * Mongo filter for an order whose products can still change: the rule of
  * `assertOrderProductsCanChange` (not cancelled, not handed over to the carrier
  * or the customer). A write of the products matches only such an order, so a
