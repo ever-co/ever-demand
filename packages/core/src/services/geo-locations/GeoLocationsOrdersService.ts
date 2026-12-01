@@ -30,6 +30,9 @@ import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import { GeoLocationOrdersOptions } from './GeoLocationOrdersOptions';
 import { ObjectId } from 'mongodb';
 import { isObjectIdHexString } from '../../helpers/objectIds';
+import CarriersService from '../carriers/CarriersService';
+import { carrierLoginTakesNoNewOrders } from '../carriers/carrierTakesNoNewOrders';
+import { TenantContext } from '../../tenant/tenant-context';
 
 /**
  * The carrier's skipped order ids as ObjectIds for a `$nin`. A bad id already
@@ -97,8 +100,30 @@ export class GeoLocationsOrdersService
 		@inject(WarehousesProductsService)
 		protected warehousesProductsService: WarehousesProductsService,
 		@inject(WarehousesOrdersService)
-		protected warehousesOrdersService: WarehousesOrdersService
+		protected warehousesOrdersService: WarehousesOrdersService,
+		@inject(CarriersService)
+		protected carriersService: CarriersService
 	) {}
+
+	/**
+	 * Whether the caller is offered no orders for work: a carrier login whose
+	 * carrier is Blocked, inactive, missing or deleted
+	 * (carrierLoginTakesNoNewOrders). Those orders carry the customer's name,
+	 * phone and address, so this runs before any order is read. Admins (the
+	 * admin carrier-orders page), the server's own calls and active carriers,
+	 * Online or Offline, get the orders as before.
+	 */
+	private async offersNoWork(): Promise<boolean> {
+		const actor = TenantContext.actor();
+
+		if (actor?.role !== 'carrier') {
+			return false;
+		}
+
+		const carrier = await this.carriersService.getCurrent(actor.id);
+
+		return carrierLoginTakesNoNewOrders(carrier);
+	}
 
 	@observableListener()
 	get(
@@ -109,6 +134,11 @@ export class GeoLocationsOrdersService
 		geoLocation: GeoLocation,
 		options: { populateWarehouse?: boolean; populateCarrier?: boolean } = {}
 	) {
+		// The stream answers again whenever a nearby store's order changes,
+		// in the context of whoever changed it: check the caller of this call
+		// (offersNoWork) each time, so a carrier blocked meanwhile gets nothing.
+		const caller = TenantContext.capture();
+
 		return of(null).pipe(
 			concat(
 				this.ordersService.existence.pipe(
@@ -150,7 +180,15 @@ export class GeoLocationsOrdersService
 					share()
 				)
 			),
-			exhaustMap(() => from(this._get(geoLocation, options)))
+			exhaustMap(() =>
+				from(
+					TenantContext.run(caller, async () =>
+						(await this.offersNoWork())
+							? []
+							: this._get(geoLocation, options)
+					)
+				)
+			)
 		);
 	}
 
@@ -160,6 +198,10 @@ export class GeoLocationsOrdersService
 		skippedOrderIds: string[] = [],
 		searchObj?: { byRegex: Array<{ key: string; value: string }> }
 	): Promise<number> {
+		if (await this.offersNoWork()) {
+			return 0;
+		}
+
 		const merchants = await this.geoLocationsWarehousesService.getMerchants(
 			geoLocation,
 			GeoLocationsWarehousesService.TrackingDistance,
@@ -243,6 +285,12 @@ export class GeoLocationsOrdersService
 			byRegex?: Array<{ key: string; value: string }>;
 		}
 	): Promise<Order[]> {
+		// also getOrderForWork, which the GraphQL resolver answers with the
+		// first of these orders: null when there is none
+		if (await this.offersNoWork()) {
+			return [];
+		}
+
 		const merchants = await this.geoLocationsWarehousesService.getMerchants(
 			geoLocation,
 			GeoLocationsWarehousesService.TrackingDistance,
