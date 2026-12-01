@@ -19,6 +19,18 @@ import { first, switchMap, map } from 'rxjs/operators';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { stripProtectedFields } from '../stripProtectedFields';
 
+/** `updateObject` without the protected fields, `$` operators, `_id` and `id`. */
+function productUpdate(
+	updateObject: UpdateObject<Product>,
+): UpdateObject<Product> {
+	const update: Record<string, unknown> = stripProtectedFields(updateObject);
+
+	delete update._id;
+	delete update.id;
+
+	return update as UpdateObject<Product>;
+}
+
 @injectable()
 @routerName('product')
 export class ProductsService extends DBService<Product>
@@ -74,13 +86,20 @@ export class ProductsService extends DBService<Product>
 		);
 	}
 
+	/**
+	 * Every store login may call product.update and product.save (the
+	 * catalog is shared by the stores), so the update never writes the
+	 * delete flag (only an admin removes a product: removeProductsByIds), the
+	 * timestamps, the tenant, a `$` operator such as `$unset`
+	 * (stripProtectedFields) or the id the product is matched by.
+	 */
 	@asyncListener()
 	async update(
 		id: string,
 		updateObject: UpdateObject<Product>
 	): Promise<Product> {
 		await this.throwIfNotExists(id);
-		return super.update(id, updateObject);
+		return super.update(id, productUpdate(updateObject));
 	}
 
 	@asyncListener()
@@ -89,6 +108,7 @@ export class ProductsService extends DBService<Product>
 		updatedProduct: Product
 	): Promise<Product> {
 		await this.throwIfNotExists(updatedProduct.id);
+		// update() strips the fields a caller may not write
 		return this.update(updatedProduct.id, updatedProduct);
 	}
 

@@ -173,7 +173,10 @@ export class GeoLocationsProductsService
 			return true;
 		}
 
-		wProduct.product.images = wProduct.product.images.filter((i) => {
+		// a product without images (null or no field) is left out below
+		// instead of failing the whole feed
+		const images = wProduct.product.images ?? [];
+		wProduct.product.images = images.filter((i) => {
 			return (
 				(options.imageOrientation !== undefined
 					? options.imageOrientation === 1
