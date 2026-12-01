@@ -106,18 +106,24 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 		if (carrier != null) {
 			// An admin blocked this carrier (banned from work) or set it
 			// inactive (fired). Its login keeps working, but takes no new
-			// orders: refused before any order is read or written. The
-			// orders it already has stay its own to finish or give back
-			// (`updateStatus`, `cancelDelivery`). Admins (and the server's
-			// own calls) may still give it orders.
-			if (
+			// orders. The orders it already has stay its own to finish or
+			// give back (`updateStatus`, `cancelDelivery`, and "Got product"
+			// in a store where carriers compete, which comes here with
+			// `carrierCompetition`). Admins (and the server's own calls) may
+			// still give it orders.
+			const takesNoNewOrders =
 				TenantContext.actor()?.role === 'carrier' &&
 				(carrier.status === CarrierStatus.Blocked ||
-					carrier.isActive === false)
-			) {
-				throw new Error(
+					carrier.isActive === false);
+			const notAllowed = () =>
+				new Error(
 					`Not allowed: carrier ${carrierId} is blocked or inactive, so it takes no new orders`
 				);
+
+			// Without `carrierCompetition` the carrier app only takes new
+			// orders here: refused before any order is read or written.
+			if (takesNoNewOrders && !carrierCompetition) {
+				throw notAllowed();
 			}
 
 			if (orderIds.length > 0) {
@@ -157,12 +163,22 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 				// already selected by this carrier, or selected by another
 				// carrier in a store where carriers compete for orders (the
 				// orders `GeoLocationsOrdersService` offers). An order picked
-				// up, in delivery or finished keeps its carrier and status.
+				// up, in delivery or finished keeps its carrier and status. A
+				// blocked or inactive carrier: only the orders it has already
+				// selected, never a new one.
+				const ownSelectedOrdersOnly = takesNoNewOrders
+					? {
+							carrier: carrierId,
+							carrierStatus:
+								OrderCarrierStatus.CarrierSelectedOrder,
+						}
+					: {};
 				const orders = await this.ordersService.updateMultiple(
 					{
 						_id: { $in: orderIds },
 						isDeleted: { $eq: false },
 						isCancelled: { $eq: false },
+						...ownSelectedOrdersOnly,
 						$or: [
 							{
 								...offeredToCarriers,
@@ -198,7 +214,9 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 				);
 
 				if (takenOrders.length === 0) {
-					throw new Error('Orders are no longer available');
+					throw takesNoNewOrders
+						? notAllowed()
+						: new Error('Orders are no longer available');
 				}
 
 				// In a competition store taking the order is "Got product"

@@ -245,6 +245,7 @@ describe('CarriersOrdersService.selectedForDelivery for a blocked or inactive ca
 				refused(carrierId),
 			);
 
+			expect(ordersService.find).not.toHaveBeenCalled();
 			expect(ordersService.updateMultiple).not.toHaveBeenCalled();
 			expect(orders).toEqual([order]);
 		});
@@ -260,8 +261,34 @@ describe('CarriersOrdersService.selectedForDelivery for a blocked or inactive ca
 				refused(carrierId),
 			);
 
-			expect(ordersService.updateMultiple).not.toHaveBeenCalled();
 			expect(orders).toEqual([order]);
+		});
+
+		it('is refused a free packed order of a competition store by its own login, also with carrierCompetition, and no order is written', async () => {
+			const order = sampleOrder('free', {
+				warehouse: competitionStoreId,
+			});
+
+			await expect(select(carrierLogin, [order], true)).rejects.toThrow(
+				refused(carrierId),
+			);
+
+			expect(orders).toEqual([order]);
+		});
+
+		it('still picks up ("Got product") an order of a competition store it selected before, with its own login', async () => {
+			const order = sampleOrder('held', {
+				warehouse: competitionStoreId,
+				carrier: carrierId,
+				carrierStatus: OrderCarrierStatus.CarrierSelectedOrder,
+			});
+
+			await select(carrierLogin, [order], true);
+
+			expect(orders[0]).toMatchObject({
+				carrier: carrierId,
+				carrierStatus: OrderCarrierStatus.CarrierPickedUpOrder,
+			});
 		});
 
 		it.each([

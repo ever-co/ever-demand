@@ -47,6 +47,8 @@ describe('a blocked or inactive carrier takes no new orders with its own login',
 	let customerId: string;
 	let productId: string;
 	let storeId: string;
+	/** a store where carriers compete for orders (carrierCompetition) */
+	let competitionStoreId: string;
 
 	/** A carrier login of `username` (the carrier app). */
 	async function login(username: string): Promise<string> {
@@ -78,13 +80,13 @@ describe('a blocked or inactive carrier takes no new orders with its own login',
 		};
 	}
 
-	/** A customer's packed delivery order of the open store, without a carrier. */
-	async function packedOrder(): Promise<string> {
+	/** A customer's packed delivery order of an open store, without a carrier. */
+	async function packedOrder(warehouseId = storeId): Promise<string> {
 		const order = await shop.call<{ _id: string }>(
 			'warehouse-orders',
 			'create',
 			{
-				warehouseId: storeId,
+				warehouseId,
 				userId: customerId,
 				products: [{ productId, count: 1 }],
 				orderType: DELIVERY,
@@ -165,6 +167,12 @@ describe('a blocked or inactive carrier takes no new orders with its own login',
 		const store = await createWarehouse();
 		await addProductToWarehouse(store.id, productId, 50, 1200);
 		storeId = store.id;
+
+		const competitionStore = await createWarehouse(undefined, {
+			carrierCompetition: true,
+		});
+		await addProductToWarehouse(competitionStore.id, productId, 50, 1200);
+		competitionStoreId = competitionStore.id;
 
 		const customer = await shop.call<{ _id: string }>(
 			'user-auth',
@@ -319,6 +327,52 @@ describe('a blocked or inactive carrier takes no new orders with its own login',
 			expect(await savedOrder(held)).toMatchObject({
 				carrier: A.carrierId,
 				carrierStatus: CARRIER_PICKED_UP_ORDER,
+			});
+		} finally {
+			carrierApp.close();
+		}
+	});
+
+	it('in a store where carriers compete, a Blocked carrier still picks up ("Got product") the order it selected, but takes no free order', async () => {
+		const A = await carrierWithLogin();
+		const carrierApp = new PyroClient({ token: A.token });
+
+		try {
+			const held = await packedOrder(competitionStoreId);
+			const free = await packedOrder(competitionStoreId);
+
+			// A selects an order while it works
+			expect(await take(carrierApp, A.carrierId, held)).toBe('done');
+
+			await admin.call('carrier', 'updateStatus', A.carrierId, BLOCKED);
+
+			// "Got product" in a competition store calls selectedForDelivery
+			// with carrierCompetition
+			const gotProduct = (orderId: string) =>
+				outcome(
+					carrierApp.call(
+						'carrier-orders',
+						'selectedForDelivery',
+						A.carrierId,
+						[orderId],
+						true,
+					),
+				);
+
+			expect({
+				free: await gotProduct(free),
+				held: await gotProduct(held),
+				savedFree: await savedOrder(free),
+				savedHeld: await savedOrder(held),
+			}).toEqual({
+				free: refused(A.carrierId),
+				held: 'done',
+				savedFree: untaken,
+				savedHeld: {
+					...untaken,
+					carrier: A.carrierId,
+					carrierStatus: CARRIER_PICKED_UP_ORDER,
+				},
 			});
 		} finally {
 			carrierApp.close();
