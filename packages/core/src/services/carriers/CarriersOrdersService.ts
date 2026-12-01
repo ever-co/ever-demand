@@ -5,6 +5,7 @@ import { ProductsService } from '../products';
 import { OrdersService } from '../orders';
 import CarriersService from './CarriersService';
 import Carrier from '@modules/server.common/entities/Carrier';
+import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { inject, injectable } from 'inversify';
 import { WarehousesOrdersService, WarehousesService } from '../warehouses';
@@ -369,7 +370,21 @@ export class CarriersOrdersService implements ICarrierOrdersRouter, IService {
 			_.map(requestedOrders, (order) => order.id)
 		);
 
-		return this.carriersService.updateStatus(carrierId, 0);
+		// Online again, but never over a block: the admin app cancels the
+		// delivery of a carrier it blocked to free its orders, and a blocked
+		// carrier may give its orders back too. One write that matches a
+		// carrier that is not Blocked, for every caller, so a block that
+		// lands meanwhile stays and nothing fails once the orders are given
+		// back (T-3014).
+		const carrier = await this.carriersService.updateOne(
+			{ _id: carrierId, status: { $ne: CarrierStatus.Blocked } },
+			{ status: CarrierStatus.Online }
+		);
+
+		return (
+			carrier ??
+			((await this.carriersService.getCurrent(carrierId)) as Carrier)
+		);
 	}
 
 	@observableListener()

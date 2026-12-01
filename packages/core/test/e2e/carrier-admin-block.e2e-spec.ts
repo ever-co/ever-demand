@@ -1,11 +1,16 @@
 import { MongoClient, ObjectId } from 'mongodb';
 import {
+	addProductToWarehouse,
 	ANONYMOUS,
 	createCarrier,
+	createProduct,
+	createWarehouse,
 	defaultAdminToken,
+	geoLocation,
 	gql,
 	gqlData,
 	PyroClient,
+	unique,
 } from './helpers';
 import { DB_NAME, MONGO_URL } from './server';
 
@@ -88,27 +93,6 @@ describe('a carrier login and the block or deactivation of its own record', () =
 		return res.errors?.[0]?.message ?? 'done';
 	};
 
-	/**
-	 * The GraphQL updateCarrierStatus answers before its write is done
-	 * (carrier.resolver.ts does not wait for it): a write it started has
-	 * landed after this.
-	 */
-	const writesSettled = () =>
-		new Promise((resolve) => setTimeout(resolve, 500));
-
-	/** The stored status once it is `status`, or the last one after 5 s. */
-	async function statusBecomes(carrierId: string, status: number) {
-		const deadline = Date.now() + 5000;
-		let saved = (await savedCarrier(carrierId)).status;
-
-		while (saved !== status && Date.now() < deadline) {
-			await new Promise((resolve) => setTimeout(resolve, 100));
-			saved = (await savedCarrier(carrierId)).status;
-		}
-
-		return saved;
-	}
-
 	async function activeCarrierIds(adminToken: string): Promise<string[]> {
 		const { getActiveCarriers } = await gqlData<{
 			getActiveCarriers: { id: string }[];
@@ -172,7 +156,6 @@ describe('a carrier login and the block or deactivation of its own record', () =
 
 			const results: [string, string][] = [];
 
-			// first, so its write (if any) lands before the database is read
 			results.push([
 				'updateCarrierStatus Online',
 				await gqlOutcome(
@@ -204,8 +187,6 @@ describe('a carrier login and the block or deactivation of its own record', () =
 				]);
 			}
 
-			await writesSettled();
-
 			expect({
 				results,
 				saved: await savedCarrier(A.carrierId),
@@ -214,14 +195,7 @@ describe('a carrier login and the block or deactivation of its own record', () =
 				),
 			}).toEqual({
 				results: [
-					// the resolver does not wait for the write, so it may answer
-					// before the refusal: the database is the judge
-					[
-						'updateCarrierStatus Online',
-						expect.stringMatching(
-							new RegExp(`^(done|${blocked(A.carrierId)})$`),
-						),
-					],
+					['updateCarrierStatus Online', blocked(A.carrierId)],
 					['updateCarrier', 'Not allowed: updateCarrier'],
 					[
 						'carrier.updateActivity true',
@@ -316,19 +290,12 @@ describe('a carrier login and the block or deactivation of its own record', () =
 				],
 			];
 
-			await writesSettled();
-
 			expect({
 				results,
 				saved: await savedCarrier(A.carrierId),
 			}).toEqual({
 				results: [
-					[
-						'updateCarrierStatus Blocked',
-						expect.stringMatching(
-							new RegExp(`^(done|${onlineOrOffline})$`),
-						),
-					],
+					['updateCarrierStatus Blocked', onlineOrOffline],
 					['updateCarrier', 'Not allowed: updateCarrier'],
 					[
 						'carrier.updateActivity',
@@ -395,7 +362,7 @@ describe('a carrier login and the block or deactivation of its own record', () =
 					A.token,
 				),
 			).toBe('done');
-			expect(await statusBecomes(A.carrierId, ONLINE)).toBe(ONLINE);
+			expect((await savedCarrier(A.carrierId)).status).toBe(ONLINE);
 
 			// an admin blocks a working carrier, and unblocks it again
 			await admin.call('carrier', 'updateStatus', A.carrierId, BLOCKED);
@@ -416,7 +383,6 @@ describe('a carrier login and the block or deactivation of its own record', () =
 					adminToken,
 				),
 			).toBe('done');
-			expect(await statusBecomes(A.carrierId, ONLINE)).toBe(ONLINE);
 			expect(await savedCarrier(A.carrierId)).toMatchObject({
 				status: ONLINE,
 				isActive: true,
@@ -427,5 +393,192 @@ describe('a carrier login and the block or deactivation of its own record', () =
 			admin.close();
 			carrierAppA.close();
 		}
+	});
+
+	/**
+	 * cancelDelivery gives a carrier's orders back and sets the carrier
+	 * Online. The admin app calls it to free the orders of a carrier it
+	 * blocked (carrier-orders-status), the carrier app for its own orders
+	 * (drive-to-warehouse). The Online write used to unblock the carrier when
+	 * the admin called it, and to fail a carrier login after its orders were
+	 * already given back (T-3014).
+	 */
+	describe("cancelDelivery of a carrier's order", () => {
+		/** OrderCarrierStatus.NoCarrier / CarrierSelectedOrder */
+		const NO_CARRIER = 0;
+		const CARRIER_SELECTED_ORDER = 1;
+		/** OrderWarehouseStatus.PackagingFinished */
+		const PACKAGING_FINISHED = 6;
+
+		let shop: PyroClient;
+		let admin: PyroClient;
+		let warehouseId: string;
+		let productId: string;
+		let customerId: string;
+
+		/**
+		 * A customer's delivery order the store has packed: an order the
+		 * carrier app offers to carriers.
+		 */
+		async function packedOrder(): Promise<string> {
+			const order = await shop.call<{ _id: string }>(
+				'warehouse-orders',
+				'create',
+				{
+					warehouseId,
+					userId: customerId,
+					products: [{ productId, count: 1 }],
+				},
+			);
+
+			await admin.call(
+				'order',
+				'updateWarehouseStatus',
+				order._id,
+				PACKAGING_FINISHED,
+			);
+
+			return order._id;
+		}
+
+		/** The carrier of an order, from the database. */
+		async function savedOrder(orderId: string) {
+			const order = await mongo
+				.db(DB_NAME)
+				.collection('orders')
+				.findOne({ _id: new ObjectId(orderId) });
+
+			return {
+				carrier: order!.carrier == null ? null : String(order!.carrier),
+				carrierStatus: order!.carrierStatus,
+			};
+		}
+
+		/** Carrier A takes a packed order in the carrier app. */
+		async function carrierWithOrder() {
+			const A = await carrierWithLogin();
+			const orderId = await packedOrder();
+			const carrierAppA = new PyroClient({ token: A.token });
+
+			await carrierAppA.call(
+				'carrier-orders',
+				'selectedForDelivery',
+				A.carrierId,
+				[orderId],
+			);
+			expect(await savedOrder(orderId)).toEqual({
+				carrier: A.carrierId,
+				carrierStatus: CARRIER_SELECTED_ORDER,
+			});
+
+			return { ...A, orderId, carrierAppA };
+		}
+
+		/** The carrier status cancelDelivery answers, or its error message. */
+		const cancelOutcome = (call: Promise<{ status: number }>) =>
+			call.then(
+				(carrier) => `done: status ${carrier.status}`,
+				(err: Error) => err.message,
+			);
+
+		beforeAll(async () => {
+			shop = new PyroClient();
+			admin = new PyroClient({ token: await defaultAdminToken() });
+
+			const warehouse = await createWarehouse();
+			const product = await createProduct();
+			await addProductToWarehouse(warehouse.id, product.id, 50, 1200);
+			warehouseId = warehouse.id;
+			productId = product.id;
+
+			const customer = await shop.call<{ _id: string }>(
+				'user-auth',
+				'register',
+				{
+					user: {
+						email: `admin_block_${unique()}@example.com`,
+						firstName: 'Admin',
+						lastName: 'Block',
+						apartment: '1',
+						geoLocation: geoLocation(),
+					},
+					password: 'admin-block-password',
+				},
+			);
+			customerId = customer._id;
+		});
+
+		afterAll(() => {
+			shop?.close();
+			admin?.close();
+		});
+
+		it.each([
+			['the admin app', 'admin'],
+			["carrier A's own app", 'carrier A'],
+		])(
+			'frees the order of a blocked carrier A when %s cancels the delivery, and A stays Blocked',
+			async (_label, caller) => {
+				const A = await carrierWithOrder();
+
+				try {
+					// the admin app blocks A, then frees A's order
+					await admin.call(
+						'carrier',
+						'updateStatus',
+						A.carrierId,
+						BLOCKED,
+					);
+
+					const client = caller === 'admin' ? admin : A.carrierAppA;
+
+					expect({
+						result: await cancelOutcome(
+							client.call(
+								'carrier-orders',
+								'cancelDelivery',
+								A.carrierId,
+								[A.orderId],
+							),
+						),
+						order: await savedOrder(A.orderId),
+						status: (await savedCarrier(A.carrierId)).status,
+					}).toEqual({
+						result: `done: status ${BLOCKED}`,
+						order: { carrier: null, carrierStatus: NO_CARRIER },
+						status: BLOCKED,
+					});
+				} finally {
+					A.carrierAppA.close();
+				}
+			},
+		);
+
+		it("sets carrier A Online when A's own app cancels a delivery while A is not blocked", async () => {
+			const A = await carrierWithOrder();
+
+			try {
+				// new carriers start offline
+				expect((await savedCarrier(A.carrierId)).status).toBe(OFFLINE);
+
+				expect(
+					await cancelOutcome(
+						A.carrierAppA.call(
+							'carrier-orders',
+							'cancelDelivery',
+							A.carrierId,
+							[A.orderId],
+						),
+					),
+				).toBe(`done: status ${ONLINE}`);
+				expect(await savedOrder(A.orderId)).toEqual({
+					carrier: null,
+					carrierStatus: NO_CARRIER,
+				});
+				expect((await savedCarrier(A.carrierId)).status).toBe(ONLINE);
+			} finally {
+				A.carrierAppA.close();
+			}
+		});
 	});
 });
