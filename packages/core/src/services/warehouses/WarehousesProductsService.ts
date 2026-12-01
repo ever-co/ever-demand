@@ -23,6 +23,7 @@ import { of } from 'rxjs';
 import mongoose = require('mongoose');
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { paginateBySoldCount } from './paginateBySoldCount';
+import { assertValidStockChange } from './stockChange';
 
 const noGetProductTypeMessage = `There should be true at least one of the two - "isCarrierRequired" or "isTakeaway"!`;
 
@@ -339,6 +340,8 @@ export class WarehousesProductsService
 		productId: string,
 		count: number
 	): Promise<WarehouseProduct> {
+		assertValidStockChange(count);
+
 		// we want to add given qty of such products
 		return this._incProductCounter(warehouseId, productId, 'count', count, {
 			warehouse: 'Cannot find warehouse',
@@ -362,6 +365,8 @@ export class WarehousesProductsService
 		productId: string,
 		count: number
 	): Promise<WarehouseProduct> {
+		assertValidStockChange(count);
+
 		// we want to add given qty of such products
 		return this._incProductCounter(
 			warehouseId,
@@ -528,6 +533,9 @@ export class WarehousesProductsService
 			`Remove requested in warehouse: ${warehouseId} for product id: ${productId}, count: ${count}`
 		);
 
+		// A negative count would raise the stock instead of taking from it
+		assertValidStockChange(count);
+
 		// One write that MongoDB checks against the stock, so concurrent
 		// orders (on any server) cannot both take the last items.
 		return this._incProductCounter(
@@ -561,6 +569,8 @@ export class WarehousesProductsService
 		this.log.info(
 			`Sold count decrease requested in warehouse: ${warehouseId} for product id: ${productId}, count: ${count}`
 		);
+
+		assertValidStockChange(count);
 
 		return this._incProductCounter(
 			warehouseId,
