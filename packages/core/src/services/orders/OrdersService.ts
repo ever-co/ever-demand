@@ -107,6 +107,32 @@ function assertOwnStoreOrder(order: Order): void {
 	}
 }
 
+/**
+ * A carrier login changes the orders it carries only: the carrier of the
+ * order must be the login (TenantContext), so an order without a carrier is
+ * refused too. Admins, store logins (assertOwnStoreOrder) and the server's
+ * own calls (no login) keep their access.
+ */
+function assertOwnCarrierOrder(order: Order): void {
+	const actor = TenantContext.actor();
+
+	if (actor?.role === 'carrier' && actor.id !== order.carrierId) {
+		throw new Error(
+			`Not allowed: order ${order.id} is not this carrier's order`,
+		);
+	}
+}
+
+/**
+ * A carrier status needs a carrier: DeliveryCompleted marks the order paid
+ * and counts a delivery for its carrier.
+ */
+function orderHasNoCarrierError(orderId: string): Error {
+	return new Error(
+		`Order ${orderId} has no carrier, so its carrier status can not change!`
+	);
+}
+
 @injectable()
 @routerName('order')
 export class OrdersService extends DBService<Order>
@@ -231,9 +257,20 @@ export class OrdersService extends DBService<Order>
 
 		// a store login reaches this listener too (socket order.updateCarrierStatus)
 		assertOwnStoreOrder(currentOrder);
+		// a carrier login (socket, or GraphQL updateOrderCarrierStatus) on the
+		// orders it carries only
+		assertOwnCarrierOrder(currentOrder);
 
 		if (currentOrder.isCancelled) {
 			throw orderIsCancelledError(orderId);
+		}
+
+		// Refused before anything is written, and before the idempotent
+		// branch below, so a retry is refused too
+		const carrierId = currentOrder.carrierId;
+
+		if (carrierId == null) {
+			throw orderHasNoCarrierError(orderId);
 		}
 
 		const currentStatus =
@@ -271,31 +308,32 @@ export class OrdersService extends DBService<Order>
 				updateObj.deliveryTimeEstimate = 0;
 			}
 
-			// Matches nothing when a cancel landed after the check above
+			// Matches nothing when a cancel, a cancelDelivery or another
+			// carrier landed after the checks above
 			const order = await this._updateIfMatches(
 				orderId,
-				notCancelledOrderFilter,
+				{ ...notCancelledOrderFilter, carrier: carrierId },
 				updateObj
 			);
 
 			if (order == null) {
-				throw orderIsCancelledError(orderId);
+				const latest = await this.getCurrent(orderId);
+
+				throw latest?.isCancelled
+					? orderIsCancelledError(orderId)
+					: new Error(
+							`Order ${orderId} now has another carrier or none, so its carrier status did not change!`
+					  );
 			}
 
-			if (order.carrierId != null) {
-				if (status === OrderCarrierStatus.DeliveryCompleted) {
-					await this.carriersService.increaseNumberOfDeliveries(
-						order.carrierId,
-						1
-					);
-				}
-
-				return order;
-			} else {
-				throw new Error(
-					"Can't updateCarrierStatus(orderId, status) - Order has no carrier!"
+			if (status === OrderCarrierStatus.DeliveryCompleted) {
+				await this.carriersService.increaseNumberOfDeliveries(
+					carrierId,
+					1
 				);
 			}
+
+			return order;
 		} catch (err) {
 			this.log.error(err);
 			throw err;

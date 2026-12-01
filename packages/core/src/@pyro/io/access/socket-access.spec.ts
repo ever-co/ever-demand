@@ -332,6 +332,100 @@ describe("store order writes: a store's own orders only (T-2967)", () => {
 	});
 });
 
+describe("carrier order writes: a carrier's own orders only (T-2987)", () => {
+	const t = '0000000000000000000000aa';
+	const carrierA = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'carrier' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+	const store = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'warehouse' as const },
+	};
+
+	/** carrier-orders listeners that change the orders of the carrier they name */
+	const writes = [
+		'carrier-orders.selectedForDelivery',
+		'carrier-orders.skipOrders',
+		'carrier-orders.updateStatus',
+		'carrier-orders.cancelDelivery',
+	];
+
+	it("lets a carrier login change its own orders, never another carrier's", () => {
+		for (const key of writes) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierA', ['o1']]),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(access, carrierA, ['carrierB', ['o1']]),
+			]).toEqual([key, false]);
+			// no carrier id, or one that is not a plain id
+			expect([key, isAllowed(access, carrierA)]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(access, carrierA, [['carrierA'], ['o1']]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('lets admins (any tenant role) change the orders of every carrier of their tenant, and no store', () => {
+		for (const key of writes) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], staff, ['carrierB', ['o1']]),
+			]).toEqual([key, true]);
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], store, ['carrierA', ['o1']]),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('reads the carrier id from the first argument, the carrierId of each listener', () => {
+		const source = fs.readFileSync(
+			path.join(
+				__dirname,
+				'..',
+				'..',
+				'..',
+				'services',
+				'carriers',
+				'CarriersOrdersService.ts',
+			),
+			'utf8',
+		);
+
+		for (const key of writes) {
+			const method = key.split('.')[1];
+			const firstParam = new RegExp(
+				`@asyncListener\\(\\)\\s*async\\s+${method}\\s*\\(\\s*(\\w+)\\s*:`,
+			).exec(source)?.[1];
+
+			expect([key, firstParam]).toEqual([key, 'carrierId']);
+		}
+	});
+
+	it('leaves order.updateCarrierStatus to the staff roles: OrdersService checks the carrier of the order', () => {
+		const access = SOCKET_ACCESS['order.updateCarrierStatus'];
+
+		expect(isAllowed(access, carrierA, ['o1', 5])).toBe(true);
+		expect(isAllowed(access, store, ['o1', 5])).toBe(true);
+		expect(isAllowed(access, { tenantId: t }, ['o1', 5])).toBe(false);
+	});
+});
+
 describe('invite.create', () => {
 	const tenantCtx = { tenantId: '0000000000000000000000aa' };
 	const adminCtx = {

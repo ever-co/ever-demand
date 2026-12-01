@@ -103,6 +103,7 @@ describe("OrdersService: a store login and another store's orders", () => {
 			id: ORDER_ID,
 			...stored,
 			warehouseId: stored.warehouse,
+			carrierId: stored.carrier ?? null,
 		});
 
 		(service as any)._throwIfNotExists = jest.fn(async () => undefined);
