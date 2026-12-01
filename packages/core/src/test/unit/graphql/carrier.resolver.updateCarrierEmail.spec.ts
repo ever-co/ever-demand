@@ -4,6 +4,9 @@ import 'reflect-metadata';
 // this unit test: only `updateCarrierEmail()` is exercised, against a stub.
 jest.mock('../../../services/carriers', () => ({ CarriersService: class {} }));
 jest.mock('../../../services/devices', () => ({ DevicesService: class {} }));
+jest.mock('../../../services/warehouses', () => ({
+	WarehousesCarriersService: class {},
+}));
 
 import { CarrierResolver } from '../../../graphql/carriers/carrier.resolver';
 
@@ -13,7 +16,11 @@ describe('CarrierResolver.updateCarrierEmail (T-2996)', () => {
 			id,
 			email,
 		}));
-		const resolver = new CarrierResolver({ updateEmail } as any, {} as any);
+		const resolver = new CarrierResolver(
+			{ updateEmail } as any,
+			{} as any,
+			{} as any,
+		);
 
 		// the arguments as GraphQL passes them: by their schema names
 		// (updateCarrierEmail(id: String!, email: String!)); GraphQLAccessGuard

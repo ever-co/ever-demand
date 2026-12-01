@@ -70,8 +70,10 @@ const ownCarrierRecord = {
 /** admins on every carrier; a carrier login on its own record only */
 const ownCarrier = { ...carrier, ownRecord: ownCarrierRecord };
 /**
- * admins, and stores (the merchant app edits carriers), on every carrier; a
- * carrier login on its own record only
+ * admins on every carrier; a store login (the merchant app edits its
+ * carriers) on its own carriers only, which CarrierResolver checks with
+ * WarehousesCarriersService.getOwnCarrier (the guard cannot see a store's
+ * carriers); a carrier login on its own record only
  */
 const staffAppsOwnCarrier = { ...staffApps, ownRecord: ownCarrierRecord };
 

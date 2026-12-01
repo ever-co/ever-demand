@@ -11,13 +11,42 @@ import {
 import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import Device from '@modules/server.common/entities/Device';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
+import { WarehousesCarriersService } from '../../services/warehouses';
+import { TenantContext } from '../../tenant/tenant-context';
 
 @Resolver('Carrier')
 export class CarrierResolver {
 	constructor(
 		private readonly _carriersService: CarriersService,
-		private readonly _devicesService: DevicesService
+		private readonly _devicesService: DevicesService,
+		private readonly _warehousesCarriersService: WarehousesCarriersService
 	) {}
+
+	/**
+	 * A store login (the merchant app) changes its own carriers only
+	 * (WarehousesCarriersService.getOwnCarrier): GraphQLAccessGuard lets every
+	 * store login call updateCarrier and updateCarrierStatus, as it cannot see
+	 * a store's carriers. Admins change every carrier; a carrier login reaches
+	 * its own record only (the guard's `ownRecord`).
+	 */
+	private async _throwIfNotOwnStoreCarrier(id: string): Promise<void> {
+		const actor = TenantContext.actor();
+
+		if (actor?.role !== 'warehouse') {
+			return;
+		}
+
+		const carrier = await this._warehousesCarriersService.getOwnCarrier(
+			actor.id,
+			id
+		);
+
+		if (carrier == null) {
+			throw new Error(
+				`Not allowed: carrier ${id} is not this store's carrier`
+			);
+		}
+	}
 
 	@Query('getActiveCarriers')
 	async getActiveCarriers(): Promise<Carrier[]> {
@@ -91,8 +120,9 @@ export class CarrierResolver {
 	async updateCarrierStatus(
 		_,
 		{ id, status }: { id: string; status: string }
-	): Promise<void> {
-		this._carriersService.updateStatus(id, CarrierStatus[status]);
+	): Promise<Carrier> {
+		await this._throwIfNotOwnStoreCarrier(id);
+		return this._carriersService.updateStatus(id, CarrierStatus[status]);
 	}
 
 	@Mutation('updateCarrier')
@@ -102,6 +132,7 @@ export class CarrierResolver {
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateInput);
 
+		await this._throwIfNotOwnStoreCarrier(id);
 		await this._carriersService.throwIfNotExists(id);
 		return this._carriersService.update(id, updateInput);
 	}
