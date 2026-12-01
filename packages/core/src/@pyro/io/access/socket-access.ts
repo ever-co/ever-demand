@@ -45,15 +45,23 @@ const storeManager = {
 	adminRoles: ['owner', 'admin'] as any,
 };
 const carrier = { roles: ['admin', 'carrier'] as any };
+/**
+ * a carrier login on its own orders only: the first argument (`carrierId`)
+ * must be its id; admins on every carrier of the tenant
+ */
+const ownCarrier = {
+	roles: ['admin', 'carrier'] as any,
+	ownRecord: { roles: ['carrier'] as any, arg: 0 },
+};
 const staffApps = { roles: ['admin', 'warehouse', 'carrier'] as any };
 
 export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	// carrier-orders (carrier app)
-	'carrier-orders.selectedForDelivery': carrier,
+	'carrier-orders.selectedForDelivery': ownCarrier,
 	'carrier-orders.getCount': staffApps,
-	'carrier-orders.skipOrders': carrier,
-	'carrier-orders.updateStatus': carrier,
-	'carrier-orders.cancelDelivery': carrier,
+	'carrier-orders.skipOrders': ownCarrier,
+	'carrier-orders.updateStatus': ownCarrier,
+	'carrier-orders.cancelDelivery': ownCarrier,
 	'carrier-orders.getAvailable': staffApps,
 	'carrier-orders.get': staffApps,
 	'carrier-orders.getCarrierOrders': staffApps,
@@ -118,8 +126,9 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'order.removeProducts': 'public',
 	'order.addProductComment': 'public',
 	'order.cancel': 'public',
-	// no store argument: OrdersService refuses a store login on another
-	// store's order (DeliveryCompleted also marks the order paid)
+	// no store or carrier argument: OrdersService refuses a store login on
+	// another store's order and a carrier login on another carrier's order
+	// (DeliveryCompleted also marks the order paid)
 	'order.updateCarrierStatus': staffApps,
 	// no store argument: OrdersService refuses a store login on another
 	// store's order

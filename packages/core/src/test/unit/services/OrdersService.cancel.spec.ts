@@ -94,7 +94,12 @@ describe('OrdersService writes on cancelled orders', () => {
 	let service: OrdersService;
 
 	// What a read returns: a copy of the stored order at the time of the read
-	const read = () => ({ id: ORDER_ID, ...stored });
+	// (with the carrierId getter of the Order entity)
+	const read = () => ({
+		id: ORDER_ID,
+		...stored,
+		carrierId: stored.carrier ?? null,
+	});
 
 	beforeEach(() => {
 		stored = {
@@ -269,7 +274,8 @@ describe('OrdersService writes on cancelled orders', () => {
 			expect(order.isPaid).toBe(true);
 			expect(update).not.toHaveBeenCalled();
 			expect(model.findOneAndUpdate).toHaveBeenCalledWith(
-				{ _id: ORDER_ID, isCancelled: { $ne: true } },
+				// and keeps its carrier: a cancelDelivery in between matches nothing
+				{ _id: ORDER_ID, isCancelled: { $ne: true }, carrier: 'c1' },
 				expect.objectContaining({
 					carrierStatus: OrderCarrierStatus.DeliveryCompleted,
 					isPaid: true,

@@ -44,7 +44,12 @@ describe('OrdersService.updateCarrierStatus delivery time estimate', () => {
 	let findOneAndUpdate: jest.Mock;
 	let service: OrdersService;
 
-	const read = () => ({ id: ORDER_ID, ...stored });
+	// with the carrierId getter of the Order entity
+	const read = () => ({
+		id: ORDER_ID,
+		...stored,
+		carrierId: stored.carrier ?? null,
+	});
 
 	beforeEach(() => {
 		stored = {
