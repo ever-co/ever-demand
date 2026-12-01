@@ -208,7 +208,8 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'warehouse.getAllActive': 'public',
 	'warehouse.getAllStores': store,
 	'warehouse.register': manager,
-	'warehouse.updatePassword': store,
+	// first argument: the store id; store A's login must not try passwords on store B (T-3043)
+	'warehouse.updatePassword': ownStore,
 	'warehouse.login': 'platform',
 	'warehouse.get': 'public',
 	'warehouse.updateGeoLocation': store,

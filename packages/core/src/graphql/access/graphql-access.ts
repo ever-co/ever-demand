@@ -55,6 +55,11 @@ const ownStore = {
 	...store,
 	ownRecord: { roles: ['warehouse'] as ActorRole[], arg: 'warehouseId' },
 };
+/** a store login on its own store record only (the `id` argument); admins on every store */
+const ownStoreRecord = {
+	...store,
+	ownRecord: { roles: ['warehouse'] as ActorRole[], arg: 'id' },
+};
 /** a store login on its own store only (the `storeId` argument); admins on every store */
 const ownStoreById = {
 	...store,
@@ -264,7 +269,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	registerWarehouse: manager,
 	removeWarehousesByIds: manager,
 	updateStoreGeoLocation: store,
-	updateWarehousePassword: store,
+	// store A's login must not try passwords on store B (T-3043)
+	updateWarehousePassword: ownStoreRecord,
 	getStoreCarriers: store,
 	getNextOrderNumber: store,
 	getStoreOrders: store,
