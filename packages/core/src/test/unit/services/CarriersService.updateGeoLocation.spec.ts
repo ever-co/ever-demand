@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { of } from 'rxjs';
+import GeoLocation from '@modules/server.common/entities/GeoLocation';
 import { isValidGeoPoint } from '../../../helpers/geoLocation';
 
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
@@ -39,7 +40,7 @@ import { CarriersService } from '../../../services/carriers/CarriersService';
 const CARRIER = '00000000000000000000000a';
 
 const at = (lng: unknown, lat: unknown, type: unknown = 'Point') =>
-	({ city: 'Sofia', loc: { type, coordinates: [lng, lat] } } as any);
+	({ city: 'Sofia', loc: { type, coordinates: [lng, lat] } }) as any;
 
 describe('isValidGeoPoint', () => {
 	it('accepts points on the globe, borders included', () => {
@@ -50,9 +51,9 @@ describe('isValidGeoPoint', () => {
 			[180, 90],
 			[-73.98, 40.75],
 		]) {
-			expect(isValidGeoPoint({ type: 'Point', coordinates: [lng, lat] })).toBe(
-				true,
-			);
+			expect(
+				isValidGeoPoint({ type: 'Point', coordinates: [lng, lat] }),
+			).toBe(true);
 		}
 	});
 
@@ -81,6 +82,20 @@ describe('isValidGeoPoint', () => {
 
 		for (const loc of bad) {
 			expect(isValidGeoPoint(loc)).toBe(false);
+		}
+	});
+
+	it('is the same check as GeoLocation.isLocValid', () => {
+		for (const loc of [
+			{ type: 'Point', coordinates: [23.32, 42.69] },
+			{ type: 'Point', coordinates: ['23.3', '42.6'] },
+			{ type: 'Point', coordinates: [181, 0] },
+			{ type: 'Polygon', coordinates: [1, 2] },
+			undefined,
+		]) {
+			expect(new GeoLocation({ loc } as any).isLocValid).toBe(
+				isValidGeoPoint(loc),
+			);
 		}
 	});
 });

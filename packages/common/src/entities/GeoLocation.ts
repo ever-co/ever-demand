@@ -3,6 +3,7 @@ import {
 	default as IGeoLocation,
 	IGeoLocationCreateObject,
 	ILocation,
+	isValidGeoPoint,
 } from '../interfaces/IGeoLocation';
 import * as _ from 'underscore';
 import { countries } from '../data/abbreviation-to-country';
@@ -61,13 +62,9 @@ class GeoLocation extends DBObject<IGeoLocation, IGeoLocationCreateObject>
 
 	set countryName(countryName: CountryName) {}
 
-	get isLocValid(): any {
-		return (
-			this.loc.type === 'Point' &&
-			typeof _.isArray(this.loc.coordinates) &&
-			this.loc.coordinates.length === 2 &&
-			_.every(this.loc.coordinates, (c) => _.isFinite(c))
-		);
+	/** See `isValidGeoPoint` (the same check the server applies). */
+	get isLocValid(): boolean {
+		return isValidGeoPoint(this.loc);
 	}
 
 	get isValid(): any {
