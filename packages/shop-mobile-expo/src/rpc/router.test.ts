@@ -272,7 +272,7 @@ describe('RpcClient', () => {
 		client.close();
 	});
 
-	it('reconnect() closes the engine every namespace shares once, and sockets without a manager are disconnected', () => {
+	it('reconnect() closes the engine every namespace shares once, and connects sockets without an engine again', () => {
 		const engine = { close: jest.fn() };
 		const sockets: FakeSocket[] = [];
 		const client = new RpcClient('http://localhost:5500', (url) => {
@@ -287,11 +287,14 @@ describe('RpcClient', () => {
 		client.router('user');
 		client.router('bare');
 		const disconnect = jest.spyOn(sockets[2], 'disconnect');
+		const connectsBefore = sockets[2].connectCalls.length;
 
 		client.reconnect();
 
 		expect(engine.close).toHaveBeenCalledTimes(1);
 		expect(disconnect).toHaveBeenCalledTimes(1);
+		// a socket without an engine yet connects again at once, with the current auth
+		expect(sockets[2].connectCalls.length).toBe(connectsBefore + 1);
 		client.close();
 	});
 });

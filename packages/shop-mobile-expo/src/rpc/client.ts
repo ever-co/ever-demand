@@ -60,7 +60,10 @@ export class RpcClient {
 			if (engine) {
 				engines.add(engine);
 			} else {
+				// no open engine yet (the socket never connected, or is still connecting with
+				// the old `auth`): it may send no disconnect event, so connect it again here
 				socket.disconnect();
+				socket.connect();
 			}
 		}
 

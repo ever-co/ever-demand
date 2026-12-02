@@ -9,7 +9,7 @@ import { SetContextLink } from '@apollo/client/link/context';
 import { ErrorLink } from '@apollo/client/link/error';
 import { getUser } from '../auth/auth';
 import { config } from '../config';
-import { shopTenant, tenantHeaders } from '../utilities/tenant';
+import { shopTenant, tenantHeaders, tenantToSend } from '../utilities/tenant';
 
 /** Logs GraphQL and network errors, like the shop did with apollo-link-error. */
 export const errorLink = new ErrorLink(({ error }) => {
@@ -38,7 +38,8 @@ export function tenantLink(getTenant: () => string | null = shopTenant) {
 
 /**
  * Sends the customer's login token as `authorization: Bearer`, read for every request. The token
- * was issued in the tenant of this shop, which `Tenant-Id` names too (docs/multi-tenant/DESIGN.md §3.5).
+ * carries its own tenant (docs/multi-tenant/DESIGN.md §3.5), which is what `Tenant-Id` names next
+ * to it (see createClient).
  */
 export function authLink(getToken: () => string | undefined = storedToken) {
 	return new SetContextLink((prevContext) => {
@@ -62,7 +63,8 @@ export function createClient(
 		ssrMode: typeof window === 'undefined',
 		link: ApolloLink.from([
 			errorLink,
-			tenantLink(getTenant),
+			// with a token only its own tenant is named (tenantToSend)
+			tenantLink(() => tenantToSend(getTenant(), getToken())),
 			authLink(getToken),
 			new HttpLink({ uri }),
 		]),
