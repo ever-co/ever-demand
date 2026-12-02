@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
 import { TranslateModule } from '@modules/client.common.angular2/locale/translate.module';
 import { InviteRequestRouter } from '@modules/client.common.angular2/routers/invite-request-router.service';
@@ -84,6 +84,10 @@ describe('LoginComponent', () => {
 			.registerWithToken as ReturnType<typeof vi.fn>;
 		const store: any = TestBed.inject(Store);
 		const routers: any = TestBed.inject(RoutersService);
+		// the test router has no 'products' route
+		const navigate = vi
+			.spyOn(TestBed.inject(Router), 'navigate')
+			.mockResolvedValue(true);
 
 		registerWithToken.mockResolvedValue({
 			user: { id: 'u1' },
@@ -102,6 +106,7 @@ describe('LoginComponent', () => {
 		expect(store.userId).toBe('u1');
 		expect(store.token).toBe('jwt-1');
 		expect(routers.reconnectAll).toHaveBeenCalledTimes(1);
+		expect(navigate).toHaveBeenCalledWith(['products']);
 	});
 
 	it('hides the toolbar', () => {
