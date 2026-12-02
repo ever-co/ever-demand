@@ -92,6 +92,32 @@ describe('persistence', () => {
 		expect(next.getState().session.userId).toBe('user-1');
 		expect(next.getState().ui.payingOrderIds).toEqual([]);
 	});
+
+	it('connects the sockets again once a saved token is loaded (they opened without it), and only then', async () => {
+		await AsyncStorage.setItem(
+			SESSION_STORAGE_KEY,
+			JSON.stringify({ userId: 'user-1', token: 'jwt-1' }),
+		);
+		const reconnect = jest.fn();
+		const store = createAppStore();
+
+		// the sockets handshake now, before the storage read has finished: no token yet
+		const handshakeToken = () => store.getState().session.token;
+		expect(handshakeToken()).toBeNull();
+
+		const loading = hydrateSession(store, reconnect);
+		expect(reconnect).not.toHaveBeenCalled();
+		await loading;
+
+		expect(reconnect).toHaveBeenCalledTimes(1);
+		// the handshake that reconnect() starts reads the loaded token
+		expect(handshakeToken()).toBe('jwt-1');
+
+		await AsyncStorage.clear();
+		const anonymous = createAppStore();
+		await hydrateSession(anonymous, reconnect);
+		expect(reconnect).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe('route guards', () => {

@@ -258,7 +258,9 @@ describe('GraphQL API', () => {
 
 			expect(user.apartment).toBe('4');
 			expect(claims).toMatchObject({ id: user.id, role: 'user' });
-			expect(typeof claims.tenantId).toBe('string');
+			// bound to the tenant of the anonymous request, not just any tenant
+			const current = await gqlData(`{ currentTenant { id } }`, {}, ANONYMOUS);
+			expect(claims.tenantId).toBe(current.currentTenant.id);
 
 			// registerUser keeps answering with the customer only
 			const plain = await gqlData(

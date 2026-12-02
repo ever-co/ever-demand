@@ -56,7 +56,7 @@ export function AppRoot({ services, store, skipBootstrap = false, initialRouteNa
 
 		(async () => {
 			if (!skipBootstrap) {
-				await hydrateSession(store);
+				await hydrateSession(store, services.reconnect);
 			}
 			const session = store.getState().session;
 			const language = resolveStartLanguage(session.language, services.env.DEFAULT_LANGUAGE, deviceLanguage());

@@ -28,6 +28,15 @@ export function persistSession(store: AppStore): () => void {
 	});
 }
 
-export async function hydrateSession(store: AppStore): Promise<void> {
+/**
+ * Loads the saved session into the store. The sockets open when the app starts, before this
+ * storage read finishes, so they handshake without the saved customer token: `reconnect` (when
+ * given) runs after a token was loaded, and they handshake again with it.
+ */
+export async function hydrateSession(store: AppStore, reconnect?: () => void): Promise<void> {
 	store.dispatch(sessionActions.hydrate(await loadSession()));
+
+	if (store.getState().session.token) {
+		reconnect?.();
+	}
 }

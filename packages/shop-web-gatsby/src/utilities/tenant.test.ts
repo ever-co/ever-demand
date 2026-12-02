@@ -1,6 +1,7 @@
 import { gql } from '@apollo/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '../apollo/client';
+import { getUser } from '../auth/auth';
 import { config } from '../config';
 import {
   resolveClientTenant,
@@ -336,6 +337,60 @@ describe('GraphQL requests carry the tenant', () => {
 
     expect(headersOf(fetch, 0)).not.toHaveProperty('authorization');
     expect(headersOf(fetch, 1).authorization).toBe('Bearer jwt-2');
+  });
+
+  describe('a customer saved for one tenant, the shop opened for another', () => {
+    const saved = (tenant: string | null) =>
+      window.localStorage.setItem(
+        'user',
+        JSON.stringify({ id: 'u1', token: 'jwt-a', tenant }),
+      );
+
+    afterEach(() => window.localStorage.removeItem('user'));
+
+    it('sends no token (and the tenant of the link), so the request is not refused', async () => {
+      saved('shop-a');
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-b');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch)).not.toHaveProperty('authorization');
+      expect(headersOf(fetch)[TENANT_HEADER.toLowerCase()]).toBe('shop-b');
+    });
+
+    it('sends the token again in the tenant the customer belongs to', async () => {
+      saved('shop-a');
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-a');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch).authorization).toBe('Bearer jwt-a');
+    });
+
+    it('a customer saved without a tenant (before this field) keeps its token', async () => {
+      window.localStorage.setItem(
+        'user',
+        JSON.stringify({ id: 'u1', token: 'jwt-old' }),
+      );
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-b');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch).authorization).toBe('Bearer jwt-old');
+    });
+
+    it('getUser does not return the customer of another tenant, and returns it for its own', () => {
+      saved('shop-a');
+
+      expect(getUser('shop-b')).toEqual({});
+      expect(getUser('shop-a')).toMatchObject({ id: 'u1', token: 'jwt-a' });
+      saved(null);
+      expect(getUser(null)).toMatchObject({ id: 'u1' });
+      expect(getUser('shop-b')).toEqual({});
+    });
   });
 
   it('the tenant is read at request time (a ?tenant= link in the browser)', async () => {

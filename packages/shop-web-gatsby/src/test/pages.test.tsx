@@ -159,7 +159,9 @@ describe('login page', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
 
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'));
-		expect(setUser).toHaveBeenCalledWith({ id: 'u42', token: 'jwt-42' });
+		expect(setUser).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'u42', token: 'jwt-42' }),
+		);
 		expect(
 			screen.getByRole('heading', { name: 'What is your address?' }),
 		).toBeTruthy();

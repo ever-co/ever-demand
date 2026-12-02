@@ -13,6 +13,7 @@ import GeoLoginForm, {
 import Map from '../components/Map';
 import { useAppContext } from '../Context';
 import { toUserInput } from '../utilities/user';
+import { shopTenant } from '../utilities/tenant';
 import { CreateUser } from '../apollo/user';
 
 const defaultUser: AddressState = {
@@ -59,6 +60,8 @@ const LoginPage = () => {
 			context.setUser({
 				id: data.registerUserWithToken.user.id,
 				token: data.registerUserWithToken.token,
+				// the customer belongs to the tenant the shop runs for (getUser)
+				tenant: shopTenant(),
 			});
 			navigate('/');
 		}

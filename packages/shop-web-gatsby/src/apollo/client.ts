@@ -41,7 +41,7 @@ export function tenantLink(getTenant: () => string | null = shopTenant) {
  * carries its own tenant (docs/multi-tenant/DESIGN.md §3.5), which is what `Tenant-Id` names next
  * to it (see createClient).
  */
-export function authLink(getToken: () => string | undefined = storedToken) {
+export function authLink(getToken: () => string | undefined) {
 	return new SetContextLink((prevContext) => {
 		const token = getToken();
 
@@ -51,12 +51,11 @@ export function authLink(getToken: () => string | undefined = storedToken) {
 	});
 }
 
-const storedToken = () => getUser().token;
-
 export function createClient(
 	uri: string = config.gqlEndpoint,
 	getTenant: () => string | null = shopTenant,
-	getToken: () => string | undefined = storedToken,
+	// only a customer saved for the tenant the shop runs for has a token here (getUser)
+	getToken: () => string | undefined = () => getUser(getTenant()).token,
 ): ApolloClient {
 	return new ApolloClient({
 		// Gatsby renders the pages at build time: no API calls there, the browser fetches
