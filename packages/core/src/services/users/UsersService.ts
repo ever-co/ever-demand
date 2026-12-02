@@ -28,6 +28,8 @@ import { DevicesService } from '../devices';
 import IService from '../IService';
 import { stripProtectedFields } from '../stripProtectedFields';
 import {
+	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -277,10 +279,14 @@ export class UsersService
 		id: string,
 		userCreateObject: IUserCreateObject
 	): Promise<User> {
-		throwIfInvalidGeoLocationWrite(userCreateObject);
+		// A partial `geoLocation` is merged into the stored one (dotted `$set`
+		// paths), so fields the caller did not send keep their stored values.
+		const update = mergeGeoLocationUpdate(userCreateObject);
+		throwIfInvalidGeoLocationWrite(update);
 
-		await this.throwIfNotExists(id);
-		return super.update(id, stripProtectedFields(userCreateObject));
+		const user = await this.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, user);
+		return super.update(id, stripProtectedFields(update));
 	}
 
 	/**
@@ -593,11 +599,13 @@ export class UsersService
 	 * @param {string} userId
 	 * @memberof UsersService
 	 */
-	async throwIfNotExists(userId: string) {
+	async throwIfNotExists(userId: string): Promise<User> {
 		const user = await super.get(userId).pipe(first()).toPromise();
 
 		if (!user || user.isDeleted) {
 			throw Error(`Customer with id '${userId}' does not exists!`);
 		}
+
+		return user;
 	}
 }

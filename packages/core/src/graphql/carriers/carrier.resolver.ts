@@ -11,7 +11,11 @@ import {
 import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import Device from '@modules/server.common/entities/Device';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
-import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
+import {
+	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
+	throwIfInvalidGeoLocationWrite,
+} from '../../helpers/geoLocation';
 import { WarehousesCarriersService } from '../../services/warehouses';
 import { TenantContext } from '../../tenant/tenant-context';
 
@@ -133,11 +137,16 @@ export class CarrierResolver {
 		{ id, updateInput }: { id: string; updateInput }
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateInput);
-		throwIfInvalidGeoLocationWrite(updateInput);
+
+		// A partial `geoLocation` is merged into the stored one (dotted `$set`
+		// paths), so fields the caller did not send keep their stored values.
+		const update = mergeGeoLocationUpdate(updateInput);
+		throwIfInvalidGeoLocationWrite(update);
 
 		await this._throwIfNotOwnStoreCarrier(id);
-		await this._carriersService.throwIfNotExists(id);
-		return this._carriersService.update(id, updateInput);
+		const carrier = await this._carriersService.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, carrier);
+		return this._carriersService.update(id, update);
 	}
 
 	@Mutation('removeCarrier')

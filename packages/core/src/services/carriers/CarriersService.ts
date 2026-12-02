@@ -25,6 +25,8 @@ import { AuthService, AuthServiceFactory } from '../auth';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
 import {
+	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -240,10 +242,15 @@ export class CarriersService extends DBService<Carrier>
 		updateObject: Partial<Carrier>
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateObject);
-		throwIfInvalidGeoLocationWrite(updateObject);
 
-		await this.throwIfNotExists(id);
-		return super.update(id, stripProtectedFields(updateObject));
+		// A partial `geoLocation` is merged into the stored one (dotted `$set`
+		// paths), so fields the caller did not send keep their stored values.
+		const update = mergeGeoLocationUpdate(updateObject);
+		throwIfInvalidGeoLocationWrite(update);
+
+		const carrier = await this.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, carrier);
+		return super.update(id, stripProtectedFields(update));
 	}
 
 	async increaseNumberOfDeliveries(
@@ -257,12 +264,14 @@ export class CarriersService extends DBService<Carrier>
 		});
 	}
 
-	async throwIfNotExists(carrierId: string) {
+	async throwIfNotExists(carrierId: string): Promise<Carrier> {
 		const carrier = await super.get(carrierId).pipe(first()).toPromise();
 
 		if (!carrier || carrier.isDeleted) {
 			throw Error(`Carrier with id '${carrierId}' does not exists!`);
 		}
+
+		return carrier;
 	}
 
 	async getCarriers(findInput, pagingOptions: IPagingOptions) {
