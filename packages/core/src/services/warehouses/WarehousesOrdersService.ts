@@ -48,6 +48,7 @@ import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseSta
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import User from '@modules/server.common/entities/User';
+import { assertOwnCustomer } from '../../helpers/ownCustomer';
 
 /**
  * Warehouses Orders Service
@@ -211,6 +212,9 @@ export class WarehousesOrdersService
 		waitForCompletion,
 		options,
 	}: IOrderCreateInput): Promise<Order> {
+		// a customer login orders for itself only (admins and stores for any)
+		assertOwnCustomer(userId);
+
 		if (!options) {
 			options = {};
 		}

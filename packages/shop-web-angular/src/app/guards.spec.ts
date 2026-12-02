@@ -147,12 +147,29 @@ describe('LoginModuleGuard', () => {
 });
 
 describe('SocieModuleGuard', () => {
-	it('signs in the user of a social login and opens the products', () => {
+	it('does not sign in from the id in the link: it grants nothing without the customer token', () => {
 		const store = fakeStore();
 		const { guard, router } = setup(SocieModuleGuard, store);
 
 		expect(guard.canActivate(route({ id: 'u42' }), null)).toBe(false);
-		expect(store.userId).toBe('u42');
+		expect(store.userId).toBeNull();
+		expect(router.navigate).toHaveBeenCalledWith(['login']);
+	});
+
+	it('does not open the products for a session of another customer', () => {
+		const store = fakeStore({ userId: 'u1', token: 'jwt' });
+		const { guard, router } = setup(SocieModuleGuard, store);
+
+		expect(guard.canActivate(route({ id: 'u42' }), null)).toBe(false);
+		expect(store.userId).toBe('u1');
+		expect(router.navigate).toHaveBeenCalledWith(['login']);
+	});
+
+	it('opens the products for the session that holds the token of that customer', () => {
+		const store = fakeStore({ userId: 'u42', token: 'jwt' });
+		const { guard, router } = setup(SocieModuleGuard, store);
+
+		expect(guard.canActivate(route({ id: 'u42' }), null)).toBe(false);
 		expect(router.navigate).toHaveBeenCalledWith(['products']);
 	});
 

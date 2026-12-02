@@ -99,18 +99,30 @@ describe('Store', () => {
 
 		it('is true when the API knows the user', async () => {
 			store.userId = 'u1';
+			store.token = 'jwt';
 			userRouter.get.mockReturnValue(of({ id: 'u1' }));
 
 			expect(await store.isLogged()).toBe(true);
 			expect(userRouter.get).toHaveBeenCalledWith('u1');
+			expect(store.token).toBe('jwt');
 		});
 
-		it('forgets a user the API does not know', async () => {
+		it('forgets a user the API does not know, and its token', async () => {
 			store.userId = 'gone';
+			store.token = 'jwt';
 			userRouter.get.mockReturnValue(throwError(() => new Error('404')));
 
 			expect(await store.isLogged()).toBe(false);
 			expect(store.userId).toBeNull();
+			expect(store.token).toBeNull();
+		});
+
+		it('forgets a session from before customers got a token (an id, no token) without a call', async () => {
+			store.userId = 'u1';
+
+			expect(await store.isLogged()).toBe(false);
+			expect(store.userId).toBeNull();
+			expect(userRouter.get).not.toHaveBeenCalled();
 		});
 	});
 });

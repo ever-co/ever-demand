@@ -20,6 +20,7 @@ import { FakeOrdersService } from '../../services/fake-data/FakeOrdersService';
 import { firstValueFrom } from 'rxjs';
 import { UseGuards } from '@nestjs/common';
 import { FakeDataGuard } from '../../auth/guards/fake-data.guard';
+import { assertOwnCustomerOrder } from '../../helpers/ownCustomer';
 
 @Resolver('Order')
 export class OrderResolver {
@@ -621,9 +622,13 @@ export class OrderResolver {
 
 	@Query('getOrder')
 	async getOrder(_context, { id }: { id: string }): Promise<Order> {
-		return firstValueFrom(
-			this._ordersService.get(id)
-		);
+		const order = await firstValueFrom(this._ordersService.get(id));
+
+		// a customer login reads its own orders only; the answer is the same
+		// for an order that is not there
+		assertOwnCustomerOrder(order);
+
+		return order;
 	}
 
 	@Query('orders')

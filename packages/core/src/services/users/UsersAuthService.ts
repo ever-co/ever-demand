@@ -19,6 +19,7 @@ import Logger from 'bunyan';
 import { stripProtectedFields } from '../stripProtectedFields';
 import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
 import { TenantContext } from '../../tenant/tenant-context';
+import { assertOwnCustomer } from '../../helpers/ownCustomer';
 
 /**
  * Customers Authentication Service
@@ -144,6 +145,10 @@ export class UsersAuthService extends EntityService<User>
 		id: User['id'],
 		password: { current: string; new: string }
 	): Promise<void> {
+		// stays open without a login (it needs the current password), but a
+		// customer login changes its own password only
+		assertOwnCustomer(id);
+
 		await this.usersService.throwIfNotExists(id);
 		await this.authService.updatePassword(id, password);
 	}

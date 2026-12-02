@@ -1,0 +1,393 @@
+import {
+	addProductToWarehouse,
+	ANONYMOUS,
+	createProduct,
+	createWarehouse,
+	defaultAdminToken,
+	geoLocation,
+	gql,
+	gqlData,
+	PyroClient,
+	unique,
+} from './helpers';
+
+/**
+ * Customer data is for the customer and admins (T-3084, phase B of T-3080).
+ * Two customers A and B of the same tenant, each with the login token the
+ * shops get at registration (user-auth.registerWithToken). B's token, and a
+ * socket or request without a login, must not read or change A's data;
+ * A's token can, for A; an admin can, for both.
+ *
+ * Socket.io: user.get, getCards, addPaymentMethod, updateEmail, updateUser,
+ * updateGeoLocation and user-orders.get. GraphQL: user, getOrders, updateUser,
+ * updateUserEmail, getOrder and createOrder. Each denial case fails on a
+ * server where those operations are public.
+ */
+describe('customer data: the customer or an admin only', () => {
+	type Customer = { id: string; token: string; email: string };
+
+	let shop: PyroClient;
+	let asA: PyroClient;
+	let asB: PyroClient;
+	let asAdmin: PyroClient;
+	let A: Customer;
+	let B: Customer;
+	let adminToken: string;
+	let warehouseId: string;
+	let productId: string;
+	let orderOfA: string;
+
+	/** The sign-up of the shops: registers and gets the customer's login token. */
+	async function register(name: string): Promise<Customer> {
+		const email = `${name}_${unique()}@example.com`;
+		const { user, token } = await shop.call<{
+			user: { _id: string };
+			token: string;
+		}>('user-auth', 'registerWithToken', {
+			user: {
+				email,
+				firstName: name,
+				lastName: 'Customer',
+				apartment: '1',
+				geoLocation: geoLocation(),
+			},
+			password: 'customer-password',
+		});
+
+		return { id: user._id, token, email };
+	}
+
+	/** What the server refused for, and not the operation itself failing for another reason. */
+	const REFUSED = /Not allowed|Log in to use/;
+
+	/** 'refused' when the access check stopped the call; 'allowed' for any other outcome. */
+	async function outcome(call: Promise<unknown>): Promise<string> {
+		try {
+			await call;
+			return 'allowed';
+		} catch (err: any) {
+			return REFUSED.test(String(err?.message)) ? 'refused' : 'allowed';
+		}
+	}
+
+	/** First value of an observable listener, or 'refused' when the access check stopped it. */
+	async function firstOf(
+		client: PyroClient,
+		router: string,
+		method: string,
+		...args: unknown[]
+	): Promise<any> {
+		const subscription = await client.observe(router, method, ...args);
+
+		try {
+			for (let waited = 0; waited < 5000; waited += 50) {
+				if (subscription.errors.length > 0) {
+					expect(subscription.values).toEqual([]);
+					expect(String(subscription.errors[0].message)).toMatch(REFUSED);
+					return 'refused';
+				}
+
+				if (subscription.values.length > 0) {
+					return subscription.values[0];
+				}
+
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+
+			throw new Error(`${router}.${method} gave neither a value nor an error`);
+		} finally {
+			subscription.unsubscribe();
+		}
+	}
+
+	/** The stored customer, read as an admin. */
+	const record = (id: string) => firstOf(asAdmin, 'user', 'get', id);
+
+	/** The socket.io operations on a customer, called by `client` for the customer `id`. */
+	const socketOps = (client: PyroClient, id: string) => ({
+		'user.get': async () =>
+			(await firstOf(client, 'user', 'get', id)) === 'refused'
+				? 'refused'
+				: 'allowed',
+		'user-orders.get': async () =>
+			(await firstOf(client, 'user-orders', 'get', id)) === 'refused'
+				? 'refused'
+				: 'allowed',
+		'user.getCards': () => outcome(client.call('user', 'getCards', id)),
+		'user.addPaymentMethod': () =>
+			outcome(client.call('user', 'addPaymentMethod', id, 'tok_visa')),
+		'user.updateEmail': () =>
+			outcome(client.call('user', 'updateEmail', id, `x_${unique()}@example.com`)),
+		'user.updateUser': () =>
+			outcome(client.call('user', 'updateUser', id, { apartment: '55' })),
+		'user.updateGeoLocation': () =>
+			outcome(
+				client.call('user', 'updateGeoLocation', id, geoLocation([23.33, 42.7], '9')),
+			),
+	});
+
+	beforeAll(async () => {
+		adminToken = await defaultAdminToken();
+		shop = new PyroClient();
+		asAdmin = new PyroClient({ token: adminToken });
+
+		A = await register('alice');
+		B = await register('bob');
+		asA = new PyroClient({ token: A.token });
+		asB = new PyroClient({ token: B.token });
+
+		warehouseId = (await createWarehouse()).id;
+		productId = (await createProduct()).id;
+		await addProductToWarehouse(warehouseId, productId, 10, 1200);
+
+		// A's order, made by an admin
+		const created = await gqlData(
+			`mutation O($input: OrderCreateInput!) { createOrder(createInput: $input) { id } }`,
+			{
+				input: {
+					userId: A.id,
+					warehouseId,
+					products: [{ productId, count: 1 }],
+				},
+			},
+			adminToken,
+		);
+		orderOfA = created.createOrder.id;
+	});
+
+	afterAll(() => {
+		for (const client of [shop, asA, asB, asAdmin]) {
+			client?.close();
+		}
+	});
+
+	describe('socket.io', () => {
+		it("refuses B's token on every operation on A, and A's data stays", async () => {
+			const before = await record(A.id);
+
+			for (const [name, run] of Object.entries(socketOps(asB, A.id))) {
+				expect([name, await run()]).toEqual([name, 'refused']);
+			}
+
+			const after = await record(A.id);
+			expect(after.email).toBe(A.email);
+			expect(after.apartment).toBe('1');
+			expect(after.geoLocation).toEqual(before.geoLocation);
+			expect(after.stripeCustomerId ?? null).toBeNull();
+		});
+
+		it('refuses a socket without a login on every operation', async () => {
+			for (const [name, run] of Object.entries(socketOps(shop, A.id))) {
+				expect([name, await run()]).toEqual([name, 'refused']);
+			}
+
+			expect((await record(A.id)).email).toBe(A.email);
+		});
+
+		it("lets A's token read A's data and change it", async () => {
+			const ops = socketOps(asA, A.id);
+
+			// reads
+			expect((await firstOf(asA, 'user', 'get', A.id))._id).toBe(A.id);
+			const orders = await firstOf(asA, 'user-orders', 'get', A.id);
+			expect(orders.map((o) => o._id)).toContain(orderOfA);
+
+			// cards and payment methods pass the access check (Stripe is not the point here)
+			expect(await ops['user.getCards']()).toBe('allowed');
+			expect(await ops['user.addPaymentMethod']()).toBe('allowed');
+
+			// writes
+			const email = `alice_new_${unique()}@example.com`;
+			await asA.call('user', 'updateEmail', A.id, email);
+			await asA.call('user', 'updateUser', A.id, { apartment: '55' });
+			await asA.call('user', 'updateGeoLocation', A.id, geoLocation([23.33, 42.7], '9'));
+
+			const after = await record(A.id);
+			expect(after.email).toBe(email);
+			expect(after.apartment).toBe('55');
+			expect(after.geoLocation.house).toBe('9');
+			expect(after.geoLocation.loc.coordinates).toEqual([23.33, 42.7]);
+		});
+
+		it("lets an admin read and change both customers' data", async () => {
+			for (const customer of [A, B]) {
+				for (const [name, run] of Object.entries(socketOps(asAdmin, customer.id))) {
+					expect([name, await run()]).toEqual([name, 'allowed']);
+				}
+			}
+		});
+
+		it('keeps registration, login and the existence checks open to a socket without a login', async () => {
+			const login = await shop.call('user-auth', 'login', B.email, 'customer-password');
+			expect(login.user._id).toBe(B.id);
+			expect(login.token.split('.')).toHaveLength(3);
+
+			const registered = await shop.call('user-auth', 'register', {
+				user: { apartment: '2', geoLocation: geoLocation() },
+			});
+			expect(registered._id).toMatch(/^[0-9a-f]{24}$/);
+
+			expect(await shop.call('user-auth', 'getRegistrationsSettings')).toEqual({
+				registrationRequiredOnStart: expect.any(Boolean),
+			});
+		});
+
+		it("refuses B's token on A's registration info, and A's password change keeps its rules", async () => {
+			// adding an email and a password takes the customer's login or an admin's
+			const info = { email: `taken_${unique()}@example.com`, password: 'taken-over' };
+			expect(
+				await outcome(shop.call('user-auth', 'addRegistrationInfo', A.id, info)),
+			).toBe('refused');
+			expect(
+				await outcome(asB.call('user-auth', 'addRegistrationInfo', A.id, info)),
+			).toBe('refused');
+
+			// the email may have changed in the tests above: ask the record
+			const email = (await record(A.id)).email;
+
+			// a customer login changes its own password only ...
+			const password = { current: 'customer-password', new: 'changed-by-bob' };
+			await expect(asB.call('user-auth', 'updatePassword', A.id, password)).rejects.toThrow(
+				/Not allowed/,
+			);
+			expect((await shop.call('user-auth', 'login', email, 'changed-by-bob')) ?? null).toBeNull();
+
+			// ... and the call still works without a login, with the current password
+			await shop.call('user-auth', 'updatePassword', A.id, {
+				current: 'customer-password',
+				new: 'changed-by-alice',
+			});
+			await asA.call('user-auth', 'updatePassword', A.id, {
+				current: 'changed-by-alice',
+				new: 'customer-password',
+			});
+			expect((await shop.call('user-auth', 'login', email, 'customer-password')).user._id).toBe(
+				A.id,
+			);
+		});
+	});
+
+	describe('GraphQL', () => {
+		const readUser = `query U($id: String!) { user(id: $id) { id email } }`;
+		const readOrders = `query O($id: String!) { getOrders(userId: $id) { id } }`;
+		const updateUser = `mutation U($id: String!) {
+			updateUser(id: $id, updateObject: { apartment: "66", geoLocation: { loc: { type: "Point", coordinates: [23.3219, 42.6977] } } }) { id apartment }
+		}`;
+		const updateEmail = `mutation E($id: String!, $email: String!) {
+			updateUserEmail(userId: $id, email: $email) { id email }
+		}`;
+		const getOrder = `query G($id: String!) { getOrder(id: $id) { id user { id } } }`;
+		const createOrder = `mutation C($input: OrderCreateInput!) { createOrder(createInput: $input) { id user { id } } }`;
+
+		const orderInput = (userId: string) => ({
+			input: { userId, warehouseId, products: [{ productId, count: 1 }] },
+		});
+
+		it("refuses B's token and a request without a login on A's customer data", async () => {
+			for (const token of [B.token, ANONYMOUS]) {
+				for (const [query, variables] of [
+					[readUser, { id: A.id }],
+					[readOrders, { id: A.id }],
+					[updateUser, { id: A.id }],
+					[updateEmail, { id: A.id, email: `evil_${unique()}@example.com` }],
+					[getOrder, { id: orderOfA }],
+					[createOrder, orderInput(A.id)],
+				] as [string, Record<string, unknown>][]) {
+					const res = await gql(query, variables, token);
+
+					expect([query, res.errors?.[0]?.message]).toEqual([
+						query,
+						expect.stringMatching(REFUSED),
+					]);
+					expect(JSON.stringify(res.data ?? {})).not.toContain(A.id);
+				}
+			}
+
+			const stored = await record(A.id);
+			expect(stored.email).not.toMatch(/^evil_/);
+			expect(stored.apartment).not.toBe('66');
+		});
+
+		it("lets A's token read A's data, change it and order for A, never as B", async () => {
+			const user = await gqlData(readUser, { id: A.id }, A.token);
+			expect(user.user.id).toBe(A.id);
+
+			const orders = await gqlData(readOrders, { id: A.id }, A.token);
+			expect(orders.getOrders.map((o) => o.id)).toContain(orderOfA);
+
+			const order = await gqlData(getOrder, { id: orderOfA }, A.token);
+			expect(order.getOrder.user.id).toBe(A.id);
+
+			const updated = await gqlData(updateUser, { id: A.id }, A.token);
+			expect(updated.updateUser.apartment).toBe('66');
+
+			const email = `alice_gql_${unique()}@example.com`;
+			const changed = await gqlData(updateEmail, { id: A.id, email }, A.token);
+			expect(changed.updateUserEmail.email).toBe(email);
+
+			const created = await gqlData(createOrder, orderInput(A.id), A.token);
+			expect(created.createOrder.user.id).toBe(A.id);
+
+			// A's token cannot order for B
+			const forB = await gql(createOrder, orderInput(B.id), A.token);
+			expect(forB.errors?.[0]?.message).toMatch(/Not allowed/);
+			expect(forB.data?.createOrder ?? null).toBeNull();
+		});
+
+		it("refuses B's token on A's order by id", async () => {
+			const foreign = await gql(getOrder, { id: orderOfA }, B.token);
+			expect(foreign.errors?.[0]?.message).toMatch(/Not allowed/);
+			expect(foreign.data?.getOrder ?? null).toBeNull();
+		});
+
+		it("lets an admin read and change both customers' data and order for both", async () => {
+			for (const customer of [A, B]) {
+				expect((await gqlData(readUser, { id: customer.id }, adminToken)).user.id).toBe(
+					customer.id,
+				);
+				await gqlData(readOrders, { id: customer.id }, adminToken);
+				await gqlData(updateUser, { id: customer.id }, adminToken);
+				await gqlData(
+					updateEmail,
+					{ id: customer.id, email: `admin_set_${unique()}@example.com` },
+					adminToken,
+				);
+				const created = await gqlData(createOrder, orderInput(customer.id), adminToken);
+				expect(created.createOrder.user.id).toBe(customer.id);
+				await gqlData(getOrder, { id: created.createOrder.id }, adminToken);
+			}
+		});
+
+		it('keeps registration, login, the existence checks and browsing open without a login', async () => {
+			const registered = await gqlData(
+				`mutation R($input: UserRegisterInput!) {
+					registerUserWithToken(registerInput: $input) { token user { id } }
+				}`,
+				{ input: { user: { apartment: '3', geoLocation: geoLocation() } } },
+				ANONYMOUS,
+			);
+			expect(registered.registerUserWithToken.token.split('.')).toHaveLength(3);
+
+			const open = await gqlData(
+				`query Q($email: String!) {
+					isUserEmailExists(email: $email)
+					getAllActiveStores(fullProducts: false) { id }
+					products { id }
+				}`,
+				{ email: B.email },
+				ANONYMOUS,
+			);
+			expect(open.isUserEmailExists).toBe(true);
+			expect(open.getAllActiveStores.length).toBeGreaterThan(0);
+
+			const login = await gqlData(
+				`mutation L($email: String!) {
+					userLogin(email: $email, password: "customer-password") { token user { id } }
+				}`,
+				{ email: B.email },
+				ANONYMOUS,
+			);
+			expect(login.userLogin.user.id).toBe(B.id);
+		});
+	});
+});

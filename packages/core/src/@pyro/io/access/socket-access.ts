@@ -11,12 +11,19 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * The roles come from the handshake: the merchant, carrier and admin apps
  * send their login token there (common-angular SOCKET_AUTH) and reconnect
  * after a login. Listeners that also take a `token` argument keep checking
- * it. Customer flows of the shops stay public for now (DESIGN.md §5,
- * follow-up: customer ownership checks). The shops now get a customer login
- * token at registration (`user-auth.registerWithToken`) and send it in their
- * handshake, which the ownership checks need; they are not enforced yet, so a
- * shop session from before this change (a stored customer id, no token) keeps
- * working.
+ * it.
+ *
+ * Customers: the shops get a customer login token at registration
+ * (`user-auth.registerWithToken`) and send it in their handshake. Ownership is
+ * enforced: a customer's record (`user.*`, `user-orders.get`, adding
+ * registration info) is for that customer (role `user`, `ownRecord` on the
+ * customer id argument) and for admins, and a customer login can create
+ * orders for itself only (WarehousesOrdersService.create). What stays public:
+ * registration, login, the existence checks, browsing and the static pages. A
+ * shop session without a token (a stored customer id only) is refused and the
+ * shop registers again. Still open, as a follow-up (DESIGN.md §5): the order
+ * listeners the shops call by order id (`order.*`, `warehouse-orders.*`
+ * except `get`), which have no customer id argument to check.
  */
 export type SocketAccess = GraphQLAccess;
 
@@ -58,6 +65,23 @@ const ownCarrier = {
 	ownRecord: { roles: ['carrier'] as any, arg: 0 },
 };
 const staffApps = { roles: ['admin', 'warehouse', 'carrier'] as any };
+/**
+ * a customer login on its own record only: the first argument (`userId`)
+ * must be its id; admins on every customer of the tenant
+ */
+const ownCustomer = {
+	roles: ['admin', 'user'] as any,
+	ownRecord: { roles: ['user'] as any, arg: 0 },
+};
+/**
+ * like ownCustomer, and store logins too: the merchant app lists the orders
+ * of its customers and edits a customer (store logins are not limited to the
+ * customers of their store here)
+ */
+const ownCustomerOrStore = {
+	roles: ['admin', 'warehouse', 'user'] as any,
+	ownRecord: { roles: ['user'] as any, arg: 0 },
+};
 
 export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	// carrier-orders (carrier app)
@@ -168,18 +192,23 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'user-auth.register': 'public',
 	// also returns the login token of the customer it just created
 	'user-auth.registerWithToken': 'public',
+	// open without a login (it needs the current password), but UsersAuthService
+	// refuses a customer login on another customer's password (assertOwnCustomer)
 	'user-auth.updatePassword': 'public',
-	'user-auth.addRegistrationInfo': 'public',
+	// adds an email and a password to a customer that has none: it takes the
+	// login of that customer (the shops get it at registration) or an admin's
+	'user-auth.addRegistrationInfo': ownCustomer,
 	'user-auth.login': 'public',
 	'user-auth.getRegistrationsSettings': 'public',
-	'user-orders.get': 'public',
+	'user-orders.get': ownCustomerOrStore,
 	'user-products.getPlaceholder': 'public',
-	'user.updateUser': 'public',
-	'user.get': 'public',
-	'user.getCards': 'public',
-	'user.addPaymentMethod': 'public',
-	'user.updateEmail': 'public',
-	'user.updateGeoLocation': 'public',
+	// the merchant app edits its customers
+	'user.updateUser': ownCustomerOrStore,
+	'user.get': ownCustomer,
+	'user.getCards': ownCustomer,
+	'user.addPaymentMethod': ownCustomer,
+	'user.updateEmail': ownCustomer,
+	'user.updateGeoLocation': ownCustomer,
 	'user.getAboutUs': 'public',
 	'user.getTermsOfUse': 'public',
 	'user.getPrivacy': 'public',

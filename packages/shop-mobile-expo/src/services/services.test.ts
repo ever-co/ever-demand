@@ -240,20 +240,33 @@ describe('app start', () => {
 	it('a stored user the server does not know is forgotten', async () => {
 		jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 		const services = createTestServices({ routers: createMockRouters({ user: { get: jest.fn(() => of(null)) } }) });
-		const store = storeWith({ userId: 'gone' });
+		const store = storeWith({ userId: 'gone', token: 'jwt' });
 		await expect(verifyUser(services, store)).resolves.toBe(false);
 		expect(store.getState().session.userId).toBeNull();
+		// its token goes with it
+		expect(store.getState().session.token).toBeNull();
 
 		const failing = createTestServices({ routers: createMockRouters({ user: { get: jest.fn(() => throwError(() => new Error('x'))) } }) });
-		const store2 = storeWith({ userId: 'gone' });
+		const store2 = storeWith({ userId: 'gone', token: 'jwt' });
 		await verifyUser(failing, store2);
 		expect(store2.getState().session.userId).toBeNull();
+		expect(store2.getState().session.token).toBeNull();
+	});
+
+	it('a stored user id without a token (a session from before customers got one) is forgotten without a call', async () => {
+		jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const get = jest.fn(() => of({ id: 'user-1' }));
+		const services = createTestServices({ routers: createMockRouters({ user: { get } }) });
+		const store = storeWith({ userId: 'user-1' });
+		await expect(verifyUser(services, store)).resolves.toBe(false);
+		expect(store.getState().session.userId).toBeNull();
+		expect(get).not.toHaveBeenCalled();
 	});
 
 	it('a slow server keeps the stored user', async () => {
 		jest.useFakeTimers();
 		const services = createTestServices({ routers: createMockRouters({ user: { get: jest.fn(() => NEVER) } }) });
-		const store = storeWith({ userId: 'user-1' });
+		const store = storeWith({ userId: 'user-1', token: 'jwt' });
 		const result = verifyUser(services, store);
 		jest.advanceTimersByTime(10000);
 		await expect(result).resolves.toBe(true);

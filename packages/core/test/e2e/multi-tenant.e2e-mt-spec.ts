@@ -142,6 +142,7 @@ async function buildTenant(label: string): Promise<TenantFixture> {
 		tenantHeader(tenant.slug),
 	);
 
+	// an order for a customer needs the customer's login or an admin's (T-3084)
 	const order = await gqlData(
 		`mutation O($input: OrderCreateInput!) { createOrder(createInput: $input) { id } }`,
 		{
@@ -152,7 +153,7 @@ async function buildTenant(label: string): Promise<TenantFixture> {
 				options: { autoConfirm: true },
 			},
 		},
-		ANONYMOUS,
+		token,
 		tenantHeader(tenant.slug),
 	);
 
@@ -1298,7 +1299,8 @@ describe('multi-tenant isolation', () => {
 		const unavailable = /Card payments are not available for this business/;
 
 		it("keeps a tenant's shop from saving cards or charging on the platform's Stripe account", async () => {
-			const pyro = new PyroClient({ tenant: A.slug });
+			// saving a card needs the customer's login or an admin's (T-3084): A's admin
+			const pyro = new PyroClient({ token: A.token });
 
 			try {
 				await expect(
@@ -1698,30 +1700,36 @@ describe('multi-tenant isolation', () => {
 		});
 
 		it('never lets a client set the Stripe customer of a customer', async () => {
-			await pyroA.call('user', 'updateUser', A.userId, {
-				stripeCustomerId: 'cus_someone_else',
-			});
-			await gql(
-				`mutation U($id: String!) { updateUser(id: $id, updateObject: { stripeCustomerId: "cus_someone_else", geoLocation: { countryId: 33, city: "Sofia", streetAddress: "Vitosha Blvd", house: "1", loc: { type: "Point", coordinates: [23.3219, 42.6977] } } }) { id } }`,
-				{ id: A.userId },
-				ANONYMOUS,
-				tenantHeader(A.slug),
-			);
+			// customer records are for the customer and admins (T-3084): A's admin
+			const adminA = new PyroClient({ token: A.token });
 
-			const user = await new Promise<any>((resolve, reject) => {
-				pyroA.observe('user', 'get', A.userId).then(
-					(stream) =>
-						stream
-							.next((v) => v?._id === A.userId)
-							.then((v) => {
-								stream.unsubscribe();
-								resolve(v);
-							}, reject),
-					reject,
+			try {
+				await adminA.call('user', 'updateUser', A.userId, {
+					stripeCustomerId: 'cus_someone_else',
+				});
+				await gql(
+					`mutation U($id: String!) { updateUser(id: $id, updateObject: { stripeCustomerId: "cus_someone_else", geoLocation: { countryId: 33, city: "Sofia", streetAddress: "Vitosha Blvd", house: "1", loc: { type: "Point", coordinates: [23.3219, 42.6977] } } }) { id } }`,
+					{ id: A.userId },
+					A.token,
 				);
-			});
 
-			expect(user.stripeCustomerId ?? null).toBeNull();
+				const user = await new Promise<any>((resolve, reject) => {
+					adminA.observe('user', 'get', A.userId).then(
+						(stream) =>
+							stream
+								.next((v) => v?._id === A.userId)
+								.then((v) => {
+									stream.unsubscribe();
+									resolve(v);
+								}, reject),
+						reject,
+					);
+				});
+
+				expect(user.stripeCustomerId ?? null).toBeNull();
+			} finally {
+				adminA.close();
+			}
 		});
 
 		it('refuses tenant data on a socket without a tenant', async () => {
@@ -1768,12 +1776,12 @@ describe('multi-tenant isolation', () => {
 				]),
 			);
 
-			// the order of a customer still shows its store and carrier (order tracking)
+			// the order of a customer still shows its store and carrier (order
+			// tracking), to the customer or an admin
 			const order = await gqlData(
 				`query O($o: String!) { getOrder(id: $o) { id warehouse { id name } } }`,
 				{ o: A.orderId },
-				ANONYMOUS,
-				tenantHeader(A.slug),
+				A.token,
 			);
 			expect(order.getOrder.warehouse.id).toBe(A.storeId);
 		});
@@ -1954,13 +1962,15 @@ describe('multi-tenant isolation', () => {
 				]),
 			);
 
+			// an order is read by its customer or an admin (T-3084): not anonymously
 			const order = await gql(
 				`query O($o: String!) { getOrder(id: $o) { id user { devicesIds } } }`,
 				{ o: A.orderId },
 				ANONYMOUS,
 				tenantHeader(A.slug),
 			);
-			expect(order.errors?.[0].message).toMatch(/User\.devicesIds/);
+			expect(order.errors?.[0].message).toMatch(/Log in to use getOrder/);
+			expect(JSON.stringify(order.data ?? {})).not.toContain(A.deviceId);
 
 			const hijack = await gql(
 				`mutation U($id: String!) { updateDevice(id: $id, updateInput: { channelId: "attacker" }) { id } }`,

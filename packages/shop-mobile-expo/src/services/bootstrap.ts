@@ -98,12 +98,19 @@ export async function loadServerSettings(services: Services, store: AppStore): P
 }
 
 /**
- * `Store.isLogged()`: a stored user that the server no longer knows is forgotten. A timeout keeps
- * the user (the server may only be slow), an error or a null user clears it.
+ * `Store.isLogged()`: a stored user that the server no longer knows is forgotten, with its login
+ * token. A timeout keeps the user (the server may only be slow), an error or a null user clears it.
+ * A stored id without a token (a session from before customers got one) is forgotten without a
+ * call: the server refuses every call on it, so the customer registers again.
  */
 export async function verifyUser(services: Services, store: AppStore): Promise<boolean> {
-	const { userId } = store.getState().session;
+	const { userId, token } = store.getState().session;
 	if (!userId) {
+		return false;
+	}
+	if (!token) {
+		console.warn(`User with id '${userId}' has no login token, registering again.`);
+		store.dispatch(sessionActions.setUserId(null));
 		return false;
 	}
 	try {
@@ -118,6 +125,8 @@ export async function verifyUser(services: Services, store: AppStore): Promise<b
 	}
 	console.warn(`User with id '${userId}' does not exist!`);
 	store.dispatch(sessionActions.setUserId(null));
+	// the token of an id the server does not know goes with it
+	store.dispatch(sessionActions.setToken(null));
 	return false;
 }
 

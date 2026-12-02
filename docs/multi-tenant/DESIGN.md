@@ -252,12 +252,27 @@ Where the context is set:
 ObjectIds are guessable (time + counter). Every isolation check assumes an attacker knows tenant B's ids, and the
 tests use real B ids.
 
-Inside a tenant, the customer operations of the shops (`user.*`, `user`, `getOrders`, `updateUser`, ...) are still
-public: anyone who learns a customer id can read or change that customer (follow-up: customer ownership checks). The
-first step is built: a customer gets a login token (role `user`) at registration (`registerUserWithToken` /
-`user-auth.registerWithToken`; `register` / `registerUser` still return the customer only) and the shops send it in the
-socket handshake and the GraphQL `authorization` header. The `ownCustomer` rules, the order ownership checks and the
-removal of sessions that have a customer id but no token come next.
+Inside a tenant, a customer's data is for that customer and for admins: **ownership is enforced**. A customer gets a
+login token (role `user`) at registration (`registerUserWithToken` / `user-auth.registerWithToken`; `register` /
+`registerUser` still return the customer only) and the shops send it in the socket handshake and the GraphQL
+`authorization` header.
+
+- **Access tables.** `user.get`, `getCards`, `addPaymentMethod`, `updateEmail`, `updateGeoLocation`,
+  `user-auth.addRegistrationInfo` (socket) and `user`, `getOrders`, `updateUser`, `updateUserEmail`,
+  `addUserRegistrationInfo`, `generateOrdersByCustomerId` (GraphQL) take an admin or the customer itself: role `user`
+  with `ownRecord` on the argument that holds the customer id (the `ownCustomer` rules). `user.updateUser` and
+  `user-orders.get` also take store logins (the merchant app edits and lists its customers).
+- **Orders.** `getOrder` ties the order to the calling customer in the resolver (`assertOwnCustomerOrder`); `createOrder`
+  and the socket `warehouse-orders.create` tie `userId` to the calling customer in `WarehousesOrdersService.create`
+  (`assertOwnCustomer`). `updateUserPassword` / `user-auth.updatePassword` stay open (they need the current password) but
+  refuse a customer login on another customer's password.
+- **Public on purpose.** Registration (`register`, `registerWithToken`, `registerUser`, `registerUserWithToken`), login,
+  the existence checks (`isUserExists`, `isUserEmailExists`), product and store browsing and the static pages.
+- **Still open (follow-up).** The socket order listeners the shops call by order id (`order.*`, and
+  `warehouse-orders.create` / `addMore` / `createByProductType` / `cancel` / `userComplete` without a login) have no
+  customer id argument to check; they need the same order-owner check in `OrdersService` / `WarehousesOrdersService`
+  and the shops' tokens on every call. A store login may act on any customer of its tenant (not only its own
+  customers).
 
 ## 6. Signup, onboarding and the admin app
 
