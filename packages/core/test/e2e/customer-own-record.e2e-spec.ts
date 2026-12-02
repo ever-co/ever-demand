@@ -184,11 +184,13 @@ describe('customer data: the customer or an admin only', () => {
 		});
 
 		it('refuses a socket without a login on every operation', async () => {
+			const emailBefore = await currentEmail(A);
+
 			for (const [name, run] of Object.entries(socketOps(shop, A.id))) {
 				expect([name, await run()]).toEqual([name, 'refused']);
 			}
 
-			expect((await record(A.id)).email).toBe(A.email);
+			expect(await currentEmail(A)).toBe(emailBefore);
 		});
 
 		it("lets A's token read A's data and change it", async () => {
