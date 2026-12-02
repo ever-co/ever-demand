@@ -55,7 +55,11 @@ const LoginPage = () => {
 			},
 		});
 		if (data) {
-			context.setUser(data.registerUser);
+			// the id and the login token, which the next requests send (src/apollo/client.ts)
+			context.setUser({
+				id: data.registerUserWithToken.user.id,
+				token: data.registerUserWithToken.token,
+			});
 			navigate('/');
 		}
 	};

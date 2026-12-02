@@ -21,10 +21,21 @@ describe('Invite by code', () => {
 
 		await waitFor(() => expect(store.getState().session.userId).toBe('user-1'));
 		expect(routers.invite.getByCode).toHaveBeenCalledWith({ location: undefined, inviteCode: '1234' });
-		expect(routers.userAuth.register).toHaveBeenCalledWith({
+		expect(routers.userAuth.registerWithToken).toHaveBeenCalledWith({
 			user: { apartment: fx.invite.apartment, geoLocation: fx.invite.geoLocation },
 		});
 		expect(await screen.findByTestId('products-screen')).toBeTruthy();
+	});
+
+	it("keeps the customer's token in the session and handshakes the sockets again with it", async () => {
+		const routers = createMockRouters({ invite: { getByCode: jest.fn(() => of(fx.invite)) } });
+		const services = createTestServices({ routers });
+		const { store } = await renderApp({ route: 'InviteByCode', session: visitorSession, services });
+
+		await fireEvent.changeText(await screen.findByTestId('invite-code-input'), '1234');
+
+		await waitFor(() => expect(store.getState().session.token).toBe('customer-token'));
+		expect(services.reconnect).toHaveBeenCalledTimes(1);
 	});
 
 	it('says "Wrong code!" when there is no invite', async () => {
@@ -33,7 +44,7 @@ describe('Invite by code', () => {
 		await renderApp({ route: 'InviteByCode', session: visitorSession, services: createTestServices({ routers }) });
 		await fireEvent.changeText(await screen.findByTestId('invite-code-input'), '4321');
 		await waitFor(() => expect(alert).toHaveBeenCalledWith('', 'Wrong code!'));
-		expect(routers.userAuth.register).not.toHaveBeenCalled();
+		expect(routers.userAuth.registerWithToken).not.toHaveBeenCalled();
 	});
 
 	it('the dev invite code registers at the fake invite and seeds 40 orders', async () => {
@@ -43,7 +54,7 @@ describe('Invite by code', () => {
 		await fireEvent.changeText(await screen.findByTestId('invite-code-input'), '8321');
 		await waitFor(() => expect(graphql.generateOrdersByCustomerId).toHaveBeenCalledWith(40, 'user-1'));
 		expect(routers.invite.getByCode).not.toHaveBeenCalled();
-		const registered = (routers.userAuth.register as jest.Mock).mock.calls[0][0];
+		const registered = (routers.userAuth.registerWithToken as jest.Mock).mock.calls[0][0];
 		expect(registered.user.geoLocation).toMatchObject({ city: 'Sofia', countryId: 21 });
 	});
 

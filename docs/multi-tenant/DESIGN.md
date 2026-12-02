@@ -252,6 +252,13 @@ Where the context is set:
 ObjectIds are guessable (time + counter). Every isolation check assumes an attacker knows tenant B's ids, and the
 tests use real B ids.
 
+Inside a tenant, the customer operations of the shops (`user.*`, `user`, `getOrders`, `updateUser`, ...) are still
+public: anyone who learns a customer id can read or change that customer (follow-up: customer ownership checks). The
+first step is built: a customer gets a login token (role `user`) at registration (`registerUserWithToken` /
+`user-auth.registerWithToken`; `register` / `registerUser` still return the customer only) and the shops send it in the
+socket handshake and the GraphQL `authorization` header. The `ownCustomer` rules, the order ownership checks and the
+removal of sessions that have a customer id but no token come next.
+
 ## 6. Signup, onboarding and the admin app
 
 - **`/auth/signup`** (admin app): business name, slug (checked live), owner name, email, password, plan.

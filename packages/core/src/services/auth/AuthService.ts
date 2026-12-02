@@ -219,17 +219,11 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 			return null;
 		}
 
-		const tenant = tenantId ? await tenantDirectory.byId(tenantId) : null;
+		const token = await this.issueToken(entity);
 
-		if (!tenant || tenant.status !== 'active') {
+		if (token == null) {
 			return null;
 		}
-
-		const token = jwt.sign(
-			{ id: entity.id, role: this.role, tenantId },
-			env.JWT_SECRET,
-			{}
-		); // Never expires
 
 		delete entity.hash;
 
@@ -237,6 +231,33 @@ export class AuthService<T extends IAuthable> extends EntityService<T> {
 			entity,
 			token,
 		};
+	}
+
+	/**
+	 * Signs the login token of an account this service just authenticated or
+	 * created (the login, or a registration): `{ id, role, tenantId }` with
+	 * env.JWT_SECRET, never expiring. Returns null when the tenant of the
+	 * account is not active. It takes the entity, never an id from a caller:
+	 * no endpoint may mint a token from an id alone.
+	 */
+	async issueToken(entity: {
+		id: string;
+		tenantId?: string;
+	}): Promise<string | null> {
+		const tenantId =
+			entity.tenantId ?? tenantDirectory.getDefaultTenantId();
+
+		const tenant = tenantId ? await tenantDirectory.byId(tenantId) : null;
+
+		if (!tenant || tenant.status !== 'active') {
+			return null;
+		}
+
+		return jwt.sign(
+			{ id: entity.id, role: this.role, tenantId },
+			env.JWT_SECRET,
+			{}
+		); // Never expires
 	}
 
 	/**

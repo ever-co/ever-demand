@@ -169,6 +169,14 @@ class PyroClient {
         () => PyroRouter(name, _socketFactory('$servicesEndpoint/$name')),
       );
 
+  /// Connects every namespace again, so each handshake sends the customer's
+  /// current token (after a registration or a login).
+  void reconnect() {
+    for (final PyroRouter r in _routers.values) {
+      r.socket.reconnect();
+    }
+  }
+
   void dispose() {
     for (final PyroRouter r in _routers.values) {
       r.socket.dispose();

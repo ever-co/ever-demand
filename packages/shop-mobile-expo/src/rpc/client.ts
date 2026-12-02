@@ -45,6 +45,28 @@ export class RpcClient {
 		return router;
 	}
 
+	/**
+	 * Drops every connection so each socket handshakes again (and reads the current `auth`: call it
+	 * after the customer's token changed). The shared engine of each manager is closed once, as the
+	 * Angular client does: a namespace DISCONNECT and CONNECT back to back makes socket.io close the
+	 * whole client. Every socket then reconnects by itself one second later (RpcSocket).
+	 */
+	reconnect(): void {
+		const engines = new Set<{ close(): unknown }>();
+
+		for (const { io: socket } of this.sockets) {
+			const engine = socket.io?.engine;
+
+			if (engine) {
+				engines.add(engine);
+			} else {
+				socket.disconnect();
+			}
+		}
+
+		engines.forEach((engine) => engine.close());
+	}
+
 	close(): void {
 		for (const socket of this.sockets) {
 			socket.close();

@@ -23,6 +23,7 @@ import { UserRouter } from '@modules/client.common.angular2/routers/user-router.
 import { Store } from '../../../services/store.service';
 import { UserAuthRouter } from '@modules/client.common.angular2/routers/user-auth-router.service';
 import { GeoLocationRouter } from '@modules/client.common.angular2/routers/geo-location-router.service';
+import { RoutersService } from '@modules/client.common.angular2/lib/router';
 import { Subject } from 'rxjs';
 import { environment } from 'environments/environment';
 
@@ -53,7 +54,8 @@ export class ByLocationPage implements OnInit, OnDestroy {
 		private readonly userAuthRouter: UserAuthRouter,
 		private readonly inviteRouter: InviteRouter,
 		private readonly inviteRequestRouter: InviteRequestRouter,
-		private readonly geoLocationRouter: GeoLocationRouter
+		private readonly geoLocationRouter: GeoLocationRouter,
+		private readonly routers: RoutersService
 	) {}
 
 	ngOnInit() {
@@ -206,7 +208,7 @@ export class ByLocationPage implements OnInit, OnDestroy {
 	}
 
 	async register(invite: Invite) {
-		const user = await this.userAuthRouter.register({
+		const { user, token } = await this.userAuthRouter.registerWithToken({
 			user: {
 				apartment: invite.apartment,
 				geoLocation: invite.geoLocation,
@@ -214,6 +216,9 @@ export class ByLocationPage implements OnInit, OnDestroy {
 		});
 
 		localStorage.setItem('_userId', user.id);
+		this.store.token = token;
+		// the sockets handshake again with the customer's token
+		this.routers.reconnectAll();
 		if (this.store.backToDetails) {
 			this.goToDetailsPage();
 			this.store.backToDetails = null;

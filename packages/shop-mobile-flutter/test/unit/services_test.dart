@@ -166,7 +166,19 @@ void main() {
 
   group('InviteService', () {
     setUp(() {
-      env.pyro.onCall('user-auth.register', (_) => userJson(id: 'u7'));
+      env.pyro.onCall(
+        'user-auth.registerWithToken',
+        (_) => <String, Object?>{'user': userJson(id: 'u7'), 'token': 'jwt-u7'},
+      );
+    });
+
+    test('registering keeps the token and handshakes the sockets again with it', () async {
+      env.pyro.onValue('invite.getByCode', inviteJson());
+      expect(store().token, isNull);
+      await c.read(inviteServiceProvider).submitCode(1234);
+      expect(store().userId, 'u7');
+      expect(store().token, 'jwt-u7');
+      expect(env.pyro.sockets['user-auth']!.reconnects, 1);
     });
 
     test('fake invite code registers and seeds 40 demo orders', () async {
@@ -175,7 +187,7 @@ void main() {
       expect(o, isA<InviteRegistered>().having((InviteRegistered r) => r.location, 'location', '/products'));
       expect(store().userId, 'u7');
       final Map<Object?, Object?> input =
-          env.pyro.callsTo('user-auth.register').single.single! as Map<Object?, Object?>;
+          env.pyro.callsTo('user-auth.registerWithToken').single.single! as Map<Object?, Object?>;
       final Map<Object?, Object?> user = input['user']! as Map<Object?, Object?>;
       expect(user['apartment'], '3');
       final Map<Object?, Object?> geo = user['geoLocation']! as Map<Object?, Object?>;
@@ -258,7 +270,7 @@ void main() {
       expect(o, isA<InviteRequested>());
       expect(store().inviteRequestId, 'ir1');
       expect(store().inviteAddress, 'Vitosha 1/5, Sofia');
-      expect(env.pyro.callsTo('user-auth.register'), isEmpty);
+      expect(env.pyro.callsTo('user-auth.registerWithToken'), isEmpty);
     });
 
     test('address without invite, invite system off: invite created and registered', () async {

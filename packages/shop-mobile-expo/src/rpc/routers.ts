@@ -104,6 +104,9 @@ export function createRouters(client: RpcClient) {
 			getRegistrationsSettings: () =>
 				userAuth.run<{ registrationRequiredOnStart: boolean }>('getRegistrationsSettings'),
 			register: (input: RegisterInput) => userAuth.run<User>('register', input),
+			/** `register`, and the login token of the customer it created. */
+			registerWithToken: (input: RegisterInput) =>
+				userAuth.run<{ user: User; token: string }>('registerWithToken', input),
 		},
 		user: {
 			get: (userId: string): Observable<User | null> => user.runAndObserve<User | null>('get', userId),

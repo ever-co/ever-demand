@@ -7,6 +7,7 @@ import {
 } from '@apollo/client';
 import { SetContextLink } from '@apollo/client/link/context';
 import { ErrorLink } from '@apollo/client/link/error';
+import { getUser } from '../auth/auth';
 import { config } from '../config';
 import { shopTenant, tenantHeaders } from '../utilities/tenant';
 
@@ -35,9 +36,26 @@ export function tenantLink(getTenant: () => string | null = shopTenant) {
 	}));
 }
 
+/**
+ * Sends the customer's login token as `authorization: Bearer`, read for every request. The token
+ * was issued in the tenant of this shop, which `Tenant-Id` names too (docs/multi-tenant/DESIGN.md §3.5).
+ */
+export function authLink(getToken: () => string | undefined = storedToken) {
+	return new SetContextLink((prevContext) => {
+		const token = getToken();
+
+		return token
+			? { headers: { ...prevContext.headers, authorization: `Bearer ${token}` } }
+			: {};
+	});
+}
+
+const storedToken = () => getUser().token;
+
 export function createClient(
 	uri: string = config.gqlEndpoint,
 	getTenant: () => string | null = shopTenant,
+	getToken: () => string | undefined = storedToken,
 ): ApolloClient {
 	return new ApolloClient({
 		// Gatsby renders the pages at build time: no API calls there, the browser fetches
@@ -45,6 +63,7 @@ export function createClient(
 		link: ApolloLink.from([
 			errorLink,
 			tenantLink(getTenant),
+			authLink(getToken),
 			new HttpLink({ uri }),
 		]),
 		cache: new InMemoryCache(),

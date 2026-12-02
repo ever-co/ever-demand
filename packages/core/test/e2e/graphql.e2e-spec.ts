@@ -242,6 +242,35 @@ describe('GraphQL API', () => {
 			expect(data.getCountOfUsers).toBeGreaterThanOrEqual(1);
 		});
 
+		it('registers a customer without a password and returns a login token for that customer only', async () => {
+			const registered = await gqlData(
+				`mutation Register($registerInput: UserRegisterInput!) {
+					registerUserWithToken(registerInput: $registerInput) { token user { id apartment } }
+				}`,
+				{ registerInput: { user: { apartment: '4', geoLocation: geoLocation() } } },
+				ANONYMOUS
+			);
+
+			const { token, user } = registered.registerUserWithToken;
+			const claims = JSON.parse(
+				Buffer.from(token.split('.')[1], 'base64url').toString('utf8')
+			);
+
+			expect(user.apartment).toBe('4');
+			expect(claims).toMatchObject({ id: user.id, role: 'user' });
+			expect(typeof claims.tenantId).toBe('string');
+
+			// registerUser keeps answering with the customer only
+			const plain = await gqlData(
+				`mutation Register($registerInput: UserRegisterInput!) {
+					registerUser(registerInput: $registerInput) { id }
+				}`,
+				{ registerInput: { user: { apartment: '5', geoLocation: geoLocation() } } },
+				ANONYMOUS
+			);
+			expect(plain.registerUser.id).not.toBe(user.id);
+		});
+
 		it('registers a carrier, logs them in and lists them', async () => {
 			const username = `carrier_${unique()}`;
 			const registered = await gqlData(

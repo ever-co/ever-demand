@@ -16,6 +16,7 @@ import { UserRouter } from '@modules/client.common.angular2/routers/user-router.
 import User from '@modules/server.common/entities/User';
 import { GeoLocationRouter } from '@modules/client.common.angular2/routers/geo-location-router.service';
 import { Store } from 'app/services/store';
+import { RoutersService } from '@modules/client.common.angular2/lib/router';
 import { environment } from 'environments/environment';
 import { UserAuthRouter } from '@modules/client.common.angular2/routers/user-auth-router.service';
 import { LocationFormComponent } from './location/location.component';
@@ -59,7 +60,8 @@ export class LoginByLocationComponent implements OnInit {
 		private store: Store,
 		private userAuthRouter: UserAuthRouter,
 		private geoLocationService: GeoLocationService,
-		private translateService: TranslateService
+		private translateService: TranslateService,
+		private routers: RoutersService
 	) {
 		this.loadUserData();
 	}
@@ -127,7 +129,7 @@ export class LoginByLocationComponent implements OnInit {
 	}
 
 	private async register(invite) {
-		const user = await this.userAuthRouter.register({
+		const { user, token } = await this.userAuthRouter.registerWithToken({
 			user: {
 				apartment: invite.apartment,
 				email: this.email,
@@ -136,6 +138,9 @@ export class LoginByLocationComponent implements OnInit {
 		});
 
 		this.store.userId = user.id;
+		this.store.token = token;
+		// the sockets handshake again with the customer's token
+		this.routers.reconnectAll();
 
 		this.router.navigate(['products']);
 	}

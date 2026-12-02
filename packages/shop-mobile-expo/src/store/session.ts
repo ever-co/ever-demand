@@ -63,7 +63,11 @@ const sessionSlice = createSlice({
 		setUserId: (state, action: PayloadAction<string | null>) => {
 			state.userId = action.payload;
 		},
-		setDevice: (state, action: PayloadAction<{ deviceId: string; deviceUuid: string }>) => {
+		/** The customer's login token (the shop sends it in every request), or null to drop it. */
+		setToken: (state, action: PayloadAction<string | null>) => {
+			state.token = action.payload;
+		},
+		setDevice:(state, action: PayloadAction<{ deviceId: string; deviceUuid: string }>) => {
 			state.deviceId = action.payload.deviceId;
 			state.deviceUuid = action.payload.deviceUuid;
 		},

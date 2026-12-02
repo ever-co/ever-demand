@@ -116,8 +116,9 @@ export function AppRoot({ services, store, skipBootstrap = false, initialRouteNa
 }
 
 export default function App() {
-	const [services] = useState(() => createServices());
 	const [store] = useState(() => createAppStore());
+	// every handshake and request reads the customer's token from the session when it is made
+	const [services] = useState(() => createServices(undefined, () => store.getState().session.token));
 	useEffect(() => () => services.dispose(), [services]);
 	return <AppRoot services={services} store={store} />;
 }

@@ -24,6 +24,8 @@ export interface SocketLike {
 	emit(event: string, ...args: any[]): unknown;
 	connect(): unknown;
 	disconnect(): unknown;
+	/** socket.io's manager (shared by the namespaces of one server): closing its engine drops them all. */
+	readonly io?: { readonly engine?: { close(): unknown } };
 }
 
 export type SocketFactory = (url: string) => SocketLike;

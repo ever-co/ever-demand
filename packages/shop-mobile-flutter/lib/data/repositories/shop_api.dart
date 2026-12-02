@@ -18,6 +18,10 @@ class ShopApi {
 
   final PyroClient client;
 
+  /// Connects the sockets again so their handshake sends the customer's
+  /// current token.
+  void reconnect() => client.reconnect();
+
   late final DeviceRouterApi device = DeviceRouterApi(client.router('device'));
   late final InviteRouterApi invite = InviteRouterApi(client.router('invite'));
   late final InviteRequestRouterApi inviteRequest =
@@ -183,6 +187,32 @@ class UserAuthRouterApi {
         User.fromJson,
         'user-auth.register',
       );
+
+  /// `registerWithToken({ user: { apartment, geoLocation } })`: the new
+  /// customer and the login token to send in later requests.
+  Future<({User user, String token})> registerWithToken({
+    required String? apartment,
+    required Json geoLocation,
+  }) async {
+    final Object? res = await router.run('registerWithToken', <Object?>[
+      <String, Object?>{
+        'user': <String, Object?>{
+          'apartment': apartment,
+          'geoLocation': geoLocation,
+        },
+      },
+    ]);
+    if (res is! Map || res['token'] is! String || res['user'] is! Map) {
+      throw const PyroError(
+        'EmptyResult',
+        'user-auth.registerWithToken returned no customer with a token',
+      );
+    }
+    return (
+      user: User.fromJson(asJson(res['user'])),
+      token: res['token'] as String,
+    );
+  }
 }
 
 class UserRouterApi {

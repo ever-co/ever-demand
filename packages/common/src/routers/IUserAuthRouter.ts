@@ -31,6 +31,14 @@ interface IUserAuthRouter {
 	 */
 	register(input: IUserRegistrationInput): Promise<User>;
 
+	/**
+	 * Like `register`, and also returns the login token of the customer just
+	 * created: the shops send it in their socket handshake and GraphQL requests.
+	 */
+	registerWithToken(
+		input: IUserRegistrationInput
+	): Promise<IUserLoginResponse>;
+
 	login(
 		username: string,
 		password: string

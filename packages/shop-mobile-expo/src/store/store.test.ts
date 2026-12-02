@@ -20,6 +20,13 @@ describe('session slice (the Ionic localStorage keys)', () => {
 		expect(state).toMatchObject({ orderId: null, startOrderDate: null, endOrderTime: null, orderWarehouseId: 'w1' });
 	});
 
+	it("keeps the customer's token next to the id, and drops it on null", () => {
+		let state = sessionReducer(undefined, sessionActions.setUserId('u1'));
+		state = sessionReducer(state, sessionActions.setToken('jwt-1'));
+		expect(state).toMatchObject({ userId: 'u1', token: 'jwt-1' });
+		expect(sessionReducer(state, sessionActions.setToken(null)).token).toBeNull();
+	});
+
 	it('remembers a "browse first" buy and switches registration to once', () => {
 		const state = sessionReducer(
 			session({ registrationSystem: RegistrationSystem.Disabled }),

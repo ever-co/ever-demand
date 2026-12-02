@@ -186,6 +186,12 @@ class FakePyroSocket implements PyroSocket {
   @override
   void connect() => simulateConnect();
 
+  /// How many times the app asked for a new handshake (a new token).
+  int reconnects = 0;
+
+  @override
+  void reconnect() => reconnects++;
+
   @override
   void dispose() {
     for (final StreamSubscription<Object?> s in _subs.values) {

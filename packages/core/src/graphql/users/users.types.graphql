@@ -139,6 +139,9 @@ type Mutation {
 
 	registerUser(registerInput: UserRegisterInput!): User!
 
+	# Like registerUser, and also returns the login token of the new customer.
+	registerUserWithToken(registerInput: UserRegisterInput!): UserLoginInfo!
+
 	userLogin(email: String!, password: String!): UserLoginInfo
 
 	removeUsersByIds(ids: [String]!): String!

@@ -89,6 +89,7 @@ describe('SOCKET_ACCESS', () => {
 
 		for (const key of [
 			'user-auth.register',
+			'user-auth.registerWithToken',
 			'warehouse-orders.create',
 			'order.get',
 			'geo-location-warehouses.get',

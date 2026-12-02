@@ -26,6 +26,7 @@ describe('createRouters: pyro namespaces, methods and args of the Ionic routers'
 		['invite.getByCode', (r: ReturnType<typeof createRouters>) => r.invite.getByCode({ inviteCode: '1234' }).subscribe(), 'invite', 'observe', 'getByCode', [{ inviteCode: '1234' }]],
 		['invite-request.create', (r: ReturnType<typeof createRouters>) => r.inviteRequest.create({ geoLocation: {} as never, apartment: '0', deviceId: 'd' }), 'invite-request', 'run', 'create', [{ geoLocation: {}, apartment: '0', deviceId: 'd' }]],
 		['user-auth.register', (r: ReturnType<typeof createRouters>) => r.userAuth.register({ user: { apartment: '3', geoLocation: {} as never } }), 'user-auth', 'run', 'register', [{ user: { apartment: '3', geoLocation: {} } }]],
+		['user-auth.registerWithToken', (r: ReturnType<typeof createRouters>) => r.userAuth.registerWithToken({ user: { apartment: '3', geoLocation: {} as never } }), 'user-auth', 'run', 'registerWithToken', [{ user: { apartment: '3', geoLocation: {} } }]],
 		['user.getAboutUs', (r: ReturnType<typeof createRouters>) => r.user.getAboutUs('u', 'd', 'he-IL').subscribe(), 'user', 'observe', 'getAboutUs', ['u', 'd', 'he-IL']],
 		['user.addPaymentMethod', (r: ReturnType<typeof createRouters>) => r.user.addPaymentMethod('u', 'tok_1'), 'user', 'run', 'addPaymentMethod', ['u', 'tok_1']],
 		['user-products.getPlaceholder', (r: ReturnType<typeof createRouters>) => r.userProducts.getPlaceholder('u', 'd').subscribe(), 'user-products', 'observe', 'getPlaceholder', ['u', 'd']],

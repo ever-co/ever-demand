@@ -36,6 +36,7 @@ export function createMockRouters(overrides: DeepMockOverrides<Routers> = {}): R
 		userAuth: {
 			getRegistrationsSettings: jest.fn(async () => ({ registrationRequiredOnStart: true })),
 			register: jest.fn(async () => fx.user),
+			registerWithToken: jest.fn(async () => ({ user: fx.user, token: 'customer-token' })),
 		},
 		user: {
 			get: jest.fn(() => of(fx.user)),
@@ -117,6 +118,7 @@ export function createTestServices(
 		platform: 'ios',
 		call: options.call ?? jest.fn(async () => true),
 		fetch: options.fetch ?? (jest.fn(async () => ({ ok: true, status: 200, type: 'basic', json: async () => ({}) })) as unknown as typeof fetch),
+		reconnect: jest.fn(),
 		dispose: jest.fn(),
 	};
 }

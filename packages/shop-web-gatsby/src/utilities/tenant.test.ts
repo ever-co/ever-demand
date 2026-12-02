@@ -261,6 +261,48 @@ describe('GraphQL requests carry the tenant', () => {
     expect(headersOf(fetch)).not.toHaveProperty(TENANT_HEADER.toLowerCase());
   });
 
+  it("an authorization header with the customer's token, next to the tenant", async () => {
+    const fetch = fakeFetch();
+    const client = createClient(
+      'http://api.test/graphql',
+      () => 'acme',
+      () => 'jwt-1',
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)).toMatchObject({
+      authorization: 'Bearer jwt-1',
+      [TENANT_HEADER.toLowerCase()]: 'acme',
+    });
+  });
+
+  it('no authorization header without a token', async () => {
+    const fetch = fakeFetch();
+    const client = createClient(
+      'http://api.test/graphql',
+      () => 'acme',
+      () => undefined,
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)).not.toHaveProperty('authorization');
+  });
+
+  it('the token is read from the stored customer at request time', async () => {
+    const fetch = fakeFetch();
+    const client = createClient('http://api.test/graphql', () => null);
+
+    await client.query({ query, fetchPolicy: 'network-only' });
+    window.localStorage.setItem('user', JSON.stringify({ id: 'u1', token: 'jwt-2' }));
+    await client.query({ query, fetchPolicy: 'network-only' });
+    window.localStorage.removeItem('user');
+
+    expect(headersOf(fetch, 0)).not.toHaveProperty('authorization');
+    expect(headersOf(fetch, 1).authorization).toBe('Bearer jwt-2');
+  });
+
   it('the tenant is read at request time (a ?tenant= link in the browser)', async () => {
     const fetch = fakeFetch();
     const client = createClient('http://api.test/graphql');

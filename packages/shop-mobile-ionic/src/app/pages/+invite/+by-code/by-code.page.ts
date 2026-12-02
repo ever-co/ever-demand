@@ -15,6 +15,7 @@ import { Store } from '../../../services/store.service';
 import { UserAuthRouter } from '@modules/client.common.angular2/routers/user-auth-router.service';
 import { environment } from 'environments/environment';
 import { OrdersService } from 'app/services/orders/orders.service';
+import { RoutersService } from '@modules/client.common.angular2/lib/router';
 
 @Component({
 	changeDetection: ChangeDetectionStrategy.Eager,
@@ -43,7 +44,8 @@ export class ByCodePage implements OnDestroy {
 		private readonly inviteRouter: InviteRouter,
 		private readonly userAuthRouter: UserAuthRouter,
 		private readonly router: Router,
-		private readonly _ordersService: OrdersService
+		private readonly _ordersService: OrdersService,
+		private readonly routers: RoutersService
 	) {}
 
 	onCodeInputKeyPress(e) {
@@ -138,7 +140,7 @@ export class ByCodePage implements OnDestroy {
 	}
 
 	async register(invite: Invite) {
-		const user = await this.userAuthRouter.register({
+		const { user, token } = await this.userAuthRouter.registerWithToken({
 			user: {
 				apartment: invite.apartment,
 				geoLocation: invite.geoLocation,
@@ -146,6 +148,9 @@ export class ByCodePage implements OnDestroy {
 		});
 
 		this.store.userId = user.id;
+		this.store.token = token;
+		// the sockets handshake again with the customer's token
+		this.routers.reconnectAll();
 
 		if (this.store.backToDetails) {
 			this.goToDetailsPage();

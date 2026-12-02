@@ -8,6 +8,8 @@ class FakeSocket implements SocketLike {
 	connected = false;
 	readonly emitted: Array<{ event: string; args: any[] }> = [];
 	readonly connectCalls: number[] = [];
+	/** socket.io's manager, when a test gives the socket one. */
+	io?: { engine?: { close(): unknown } };
 	private listeners = new Map<string, Set<(...args: any[]) => void>>();
 
 	constructor(readonly url = '') {}
@@ -267,6 +269,29 @@ describe('RpcClient', () => {
 		expect(client.router('order')).toBe(client.router('order'));
 		client.router('user');
 		expect(urls).toEqual(['http://localhost:5500/order', 'http://localhost:5500/user']);
+		client.close();
+	});
+
+	it('reconnect() closes the engine every namespace shares once, and sockets without a manager are disconnected', () => {
+		const engine = { close: jest.fn() };
+		const sockets: FakeSocket[] = [];
+		const client = new RpcClient('http://localhost:5500', (url) => {
+			const socket = new FakeSocket(url);
+			if (!url.endsWith('/bare')) {
+				socket.io = { engine };
+			}
+			sockets.push(socket);
+			return socket;
+		});
+		client.router('order');
+		client.router('user');
+		client.router('bare');
+		const disconnect = jest.spyOn(sockets[2], 'disconnect');
+
+		client.reconnect();
+
+		expect(engine.close).toHaveBeenCalledTimes(1);
+		expect(disconnect).toHaveBeenCalledTimes(1);
 		client.close();
 	});
 });
