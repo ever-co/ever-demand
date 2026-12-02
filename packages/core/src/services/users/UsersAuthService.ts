@@ -17,6 +17,7 @@ import { AuthService, AuthServiceFactory } from '../auth';
 import { env } from '../../env';
 import Logger from 'bunyan';
 import { stripProtectedFields } from '../stripProtectedFields';
+import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
 
 /**
  * Customers Authentication Service
@@ -69,6 +70,8 @@ export class UsersAuthService extends EntityService<User>
 	 */
 	@asyncListener()
 	async register(input: IUserRegistrationInput): Promise<User> {
+		throwIfInvalidGeoLocationWrite(input.user);
+
 		if (
 			UsersAuthService.IS_INVITES_SYSTEM_ON &&
 			!(await this._isInvited(input.user))

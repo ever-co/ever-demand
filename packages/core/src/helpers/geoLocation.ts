@@ -18,3 +18,36 @@ export function throwIfInvalidGeoPoint(
 		);
 	}
 }
+
+/**
+ * For a create or update object that may carry a `geoLocation`: throws unless
+ * the position it writes is a valid GeoJSON point (`throwIfInvalidGeoPoint`).
+ *
+ * - No `geoLocation` (or `undefined`): nothing is written, the stored
+ *   position stays as it is.
+ * - A `geoLocation` without a valid `loc`, or `null`: refused. A subdocument
+ *   written without `loc` would wipe the stored position.
+ * - A dotted path into the position: `geoLocation.loc` must hold a valid
+ *   point, and a path inside it (such as `geoLocation.loc.coordinates`) is
+ *   refused, as the pair is only checked as a whole. Other paths
+ *   (`geoLocation.city`, ...) leave `loc` alone.
+ */
+export function throwIfInvalidGeoLocationWrite(input: unknown): void {
+	if (input == null || typeof input !== 'object' || Array.isArray(input)) {
+		return;
+	}
+
+	const update = input as Record<string, unknown>;
+
+	if (update.geoLocation !== undefined) {
+		throwIfInvalidGeoPoint(update.geoLocation as { loc?: unknown } | null);
+	}
+
+	for (const key of Object.keys(update)) {
+		if (key === 'geoLocation.loc') {
+			throwIfInvalidGeoPoint({ loc: update[key] });
+		} else if (key.startsWith('geoLocation.loc.')) {
+			throwIfInvalidGeoPoint(undefined);
+		}
+	}
+}

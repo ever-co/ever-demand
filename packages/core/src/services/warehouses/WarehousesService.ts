@@ -27,6 +27,10 @@ import { AuthService, AuthServiceFactory } from '../auth';
 import { v1 as uuid } from 'uuid';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { TenantContext } from '../../tenant/tenant-context';
+import {
+	throwIfInvalidGeoLocationWrite,
+	throwIfInvalidGeoPoint,
+} from '../../helpers/geoLocation';
 
 function storeLoginAddsCarriersError(): Error {
 	return new Error(
@@ -225,6 +229,8 @@ export class WarehousesService extends DBService<Warehouse>
 	 */
 	@asyncListener()
 	async register(input: IWarehouseRegistrationInput) {
+		throwIfInvalidGeoLocationWrite(input.warehouse);
+
 		const warehouse = await super.create({
 			// server-side fields are never taken from the caller
 			...(stripProtectedFields(input.warehouse, { create: true }) as typeof input.warehouse),
@@ -333,6 +339,7 @@ export class WarehousesService extends DBService<Warehouse>
 		token: string
 	): Promise<Warehouse> {
 		this.throwIfNotAuthorized(warehouseId, token);
+		throwIfInvalidGeoPoint(geoLocation);
 		await this.throwIfNotExists(warehouseId);
 		return this.update(warehouseId, { geoLocation });
 	}
@@ -397,6 +404,8 @@ export class WarehousesService extends DBService<Warehouse>
 	 * @memberof WarehousesService
 	 */
 	async _save(warehouse: Warehouse): Promise<Warehouse> {
+		throwIfInvalidGeoLocationWrite(warehouse);
+
 		await this.throwIfNotExists(warehouse.id);
 
 		const update: Record<string, unknown> = stripProtectedFields(warehouse);

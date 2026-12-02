@@ -11,6 +11,7 @@ import {
 import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import Device from '@modules/server.common/entities/Device';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
+import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
 import { WarehousesCarriersService } from '../../services/warehouses';
 import { TenantContext } from '../../tenant/tenant-context';
 
@@ -132,6 +133,7 @@ export class CarrierResolver {
 		{ id, updateInput }: { id: string; updateInput }
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateInput);
+		throwIfInvalidGeoLocationWrite(updateInput);
 
 		await this._throwIfNotOwnStoreCarrier(id);
 		await this._carriersService.throwIfNotExists(id);
