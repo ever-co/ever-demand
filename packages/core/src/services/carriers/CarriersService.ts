@@ -24,7 +24,10 @@ import { env } from '../../env';
 import { AuthService, AuthServiceFactory } from '../auth';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
-import { throwIfInvalidGeoPoint } from '../../helpers/geoLocation';
+import {
+	throwIfInvalidGeoLocationWrite,
+	throwIfInvalidGeoPoint,
+} from '../../helpers/geoLocation';
 import { stripProtectedFields } from '../stripProtectedFields';
 import { TenantContext } from '../../tenant/tenant-context';
 
@@ -103,6 +106,7 @@ export class CarriersService extends DBService<Carrier>
 	@asyncListener()
 	async register(input: ICarrierRegistrationInput) {
 		throwIfInvalidSkippedOrderIds(input.carrier);
+		throwIfInvalidGeoLocationWrite(input.carrier);
 
 		const actor = TenantContext.actor();
 
@@ -236,6 +240,7 @@ export class CarriersService extends DBService<Carrier>
 		updateObject: Partial<Carrier>
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateObject);
+		throwIfInvalidGeoLocationWrite(updateObject);
 
 		await this.throwIfNotExists(id);
 		return super.update(id, stripProtectedFields(updateObject));

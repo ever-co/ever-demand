@@ -27,6 +27,10 @@ import IGeoLocation, {
 import { DevicesService } from '../devices';
 import IService from '../IService';
 import { stripProtectedFields } from '../stripProtectedFields';
+import {
+	throwIfInvalidGeoLocationWrite,
+	throwIfInvalidGeoPoint,
+} from '../../helpers/geoLocation';
 import { forgetCachedAccount } from '../../tenant/tenant-resolver';
 import { v1 as uuid } from 'uuid';
 import {
@@ -273,6 +277,8 @@ export class UsersService
 		id: string,
 		userCreateObject: IUserCreateObject
 	): Promise<User> {
+		throwIfInvalidGeoLocationWrite(userCreateObject);
+
 		await this.throwIfNotExists(id);
 		return super.update(id, stripProtectedFields(userCreateObject));
 	}
@@ -424,6 +430,8 @@ export class UsersService
 		@serialization((g: IGeoLocation) => new GeoLocation(g))
 		geoLocation: GeoLocation
 	): Promise<User> {
+		throwIfInvalidGeoPoint(geoLocation);
+
 		await this.throwIfNotExists(userId);
 		return this.update(userId, { geoLocation });
 	}

@@ -92,9 +92,10 @@ export class AddNewCarrierComponent implements OnInit, OnDestroy, OnChanges {
 				house: this.locationForm.house.value,
 				loc: {
 					type: 'Point',
+					// ion-input hands over strings; the server accepts numbers only
 					coordinates: [
-						this.locationForm.lng.value,
-						this.locationForm.lat.value,
+						Number(this.locationForm.lng.value),
+						Number(this.locationForm.lat.value),
 					],
 				},
 				countryId: this.locationForm.country.value,
