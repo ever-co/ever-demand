@@ -1,13 +1,18 @@
 import {
 	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 } from '../../helpers/geoLocation';
+import { point } from './services/geoLocationCases';
 
 describe('mergeGeoLocationUpdate', () => {
 	it('turns geoLocation into dotted paths and leaves other fields alone', () => {
 		const input = {
 			firstName: 'New',
-			geoLocation: { city: 'Sofia', loc: { type: 'Point', coordinates: [1, 2] } },
+			geoLocation: {
+				city: 'Sofia',
+				loc: { type: 'Point', coordinates: [1, 2] },
+			},
 		};
 
 		expect(mergeGeoLocationUpdate(input)).toEqual({
@@ -41,8 +46,118 @@ describe('mergeGeoLocationUpdate', () => {
 			}),
 		).toEqual({ 'geoLocation.city': 'Plovdiv' });
 	});
+
+	it('keeps a whole address whole, so it replaces the stored one', () => {
+		const wholeAddresses = [
+			{
+				countryId: 0,
+				city: 'Ruse',
+				streetAddress: 'Danube',
+				house: '5',
+				loc: point(25.95, 43.85),
+			},
+			{
+				countryId: null,
+				city: '',
+				streetAddress: '',
+				house: '',
+				postcode: '',
+				loc: point(0, 0),
+			},
+		];
+
+		for (const geoLocation of wholeAddresses) {
+			const input = { firstName: 'New', geoLocation };
+
+			expect(mergeGeoLocationUpdate(input)).toBe(input);
+		}
+	});
+
+	it('merges an address with a field missing, or with a dotted path next to it', () => {
+		const loc = point(25.95, 43.85);
+
+		expect(
+			mergeGeoLocationUpdate({
+				geoLocation: {
+					countryId: 0,
+					city: 'Ruse',
+					streetAddress: 'Danube',
+					loc,
+				},
+			}),
+		).toEqual({
+			'geoLocation.countryId': 0,
+			'geoLocation.city': 'Ruse',
+			'geoLocation.streetAddress': 'Danube',
+			'geoLocation.loc': loc,
+		});
+		// whole, but written next to a dotted path: merged, as MongoDB refuses
+		// `geoLocation` and `geoLocation.notes` in one update
+		expect(
+			mergeGeoLocationUpdate({
+				geoLocation: {
+					countryId: 0,
+					city: 'Ruse',
+					streetAddress: 'Danube',
+					house: '5',
+					loc,
+				},
+				'geoLocation.notes': 'gate',
+			}),
+		).toEqual({
+			'geoLocation.notes': 'gate',
+			'geoLocation.countryId': 0,
+			'geoLocation.city': 'Ruse',
+			'geoLocation.streetAddress': 'Danube',
+			'geoLocation.house': '5',
+			'geoLocation.loc': loc,
+		});
+	});
 });
-import { point } from './services/geoLocationCases';
+
+describe('throwIfGeoLocationMergeWithoutStoredLoc', () => {
+	const stored = { geoLocation: { city: 'Sofia', loc: point(23.32, 42.69) } };
+
+	it('lets a merge without loc through when a valid position is stored', () => {
+		expect(() =>
+			throwIfGeoLocationMergeWithoutStoredLoc(
+				{ 'geoLocation.city': 'Plovdiv' },
+				stored,
+			),
+		).not.toThrow();
+	});
+
+	it('refuses a merge without loc when no valid position is stored', () => {
+		for (const record of [
+			null,
+			undefined,
+			{},
+			{ geoLocation: null },
+			{ geoLocation: { city: 'Sofia' } },
+			{ geoLocation: { loc: point(181, 0) } },
+		]) {
+			expect(() =>
+				throwIfGeoLocationMergeWithoutStoredLoc(
+					{ 'geoLocation.city': 'Plovdiv' },
+					record,
+				),
+			).toThrow('Invalid location');
+		}
+	});
+
+	it('does not need a stored position for a write with its own loc, a whole geoLocation or none', () => {
+		for (const update of [
+			{ 'geoLocation.loc': point(1, 2), 'geoLocation.city': 'Plovdiv' },
+			{ geoLocation: { loc: point(1, 2) } },
+			{ firstName: 'New' },
+			null,
+		]) {
+			expect(() =>
+				throwIfGeoLocationMergeWithoutStoredLoc(update, {}),
+			).not.toThrow();
+		}
+	});
+});
 
 describe('throwIfInvalidGeoLocationWrite', () => {
 	it('lets a payload without a geoLocation through (nothing is written)', () => {

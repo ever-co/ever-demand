@@ -13,6 +13,7 @@ import Device from '@modules/server.common/entities/Device';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
 import {
 	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 } from '../../helpers/geoLocation';
 import { WarehousesCarriersService } from '../../services/warehouses';
@@ -143,7 +144,8 @@ export class CarrierResolver {
 		throwIfInvalidGeoLocationWrite(update);
 
 		await this._throwIfNotOwnStoreCarrier(id);
-		await this._carriersService.throwIfNotExists(id);
+		const carrier = await this._carriersService.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, carrier);
 		return this._carriersService.update(id, update);
 	}
 

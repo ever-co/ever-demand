@@ -55,7 +55,13 @@ describe('UsersService writes a position only when it is valid', () => {
 		mockDb.update.mockReset();
 		mockDb.update.mockImplementation(async (_id, obj) => obj);
 		mockDb.get.mockReset();
-		mockDb.get.mockReturnValue(of({ id: userId, isDeleted: false }));
+		mockDb.get.mockReturnValue(
+			of({
+				id: userId,
+				isDeleted: false,
+				geoLocation: { city: 'Sofia', loc: point(23.32, 42.69) },
+			}),
+		);
 
 		service = new UsersService({} as any, {} as any, {} as any);
 	});
@@ -126,6 +132,62 @@ describe('UsersService writes a position only when it is valid', () => {
 
 			expect(mockDb.update.mock.calls).toEqual([
 				[userId, { 'geoLocation.city': 'Plovdiv' }],
+			]);
+		});
+
+		it('replaces the stored address with a whole new one, so a postcode left out is dropped', async () => {
+			// the admin and merchant forms leave out a cleared postcode, the
+			// shop apps send a new address without postcode and notes
+			const geoLocation = {
+				countryId: 0,
+				city: 'Ruse',
+				streetAddress: 'Danube',
+				house: '5',
+				loc: point(25.95, 43.85),
+			};
+
+			await service.updateUser(userId, {
+				firstName: 'New',
+				geoLocation,
+			} as any);
+
+			expect(mockDb.update.mock.calls).toEqual([
+				[userId, { firstName: 'New', geoLocation }],
+			]);
+		});
+
+		it('refuses a merge without loc when no position is stored, and writes nothing', async () => {
+			for (const stored of [
+				{ id: userId, isDeleted: false },
+				{
+					id: userId,
+					isDeleted: false,
+					geoLocation: { city: 'Sofia' },
+				},
+			]) {
+				mockDb.get.mockReturnValue(of(stored));
+
+				await expect(
+					service.updateUser(userId, {
+						geoLocation: { city: 'Plovdiv' },
+					} as any),
+				).rejects.toThrow('Invalid location');
+				await expect(
+					service.updateUser(userId, {
+						'geoLocation.city': 'Plovdiv',
+					} as any),
+				).rejects.toThrow('Invalid location');
+			}
+
+			expect(mockDb.update).not.toHaveBeenCalled();
+
+			// with a loc, the merge brings its own position
+			await service.updateUser(userId, {
+				geoLocation: { loc: point(1, 2) },
+			} as any);
+
+			expect(mockDb.update.mock.calls).toEqual([
+				[userId, { 'geoLocation.loc': point(1, 2) }],
 			]);
 		});
 

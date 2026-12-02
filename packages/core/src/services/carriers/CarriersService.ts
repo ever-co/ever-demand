@@ -26,6 +26,7 @@ import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
 import {
 	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -247,7 +248,8 @@ export class CarriersService extends DBService<Carrier>
 		const update = mergeGeoLocationUpdate(updateObject);
 		throwIfInvalidGeoLocationWrite(update);
 
-		await this.throwIfNotExists(id);
+		const carrier = await this.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, carrier);
 		return super.update(id, stripProtectedFields(update));
 	}
 
@@ -262,12 +264,14 @@ export class CarriersService extends DBService<Carrier>
 		});
 	}
 
-	async throwIfNotExists(carrierId: string) {
+	async throwIfNotExists(carrierId: string): Promise<Carrier> {
 		const carrier = await super.get(carrierId).pipe(first()).toPromise();
 
 		if (!carrier || carrier.isDeleted) {
 			throw Error(`Carrier with id '${carrierId}' does not exists!`);
 		}
+
+		return carrier;
 	}
 
 	async getCarriers(findInput, pagingOptions: IPagingOptions) {

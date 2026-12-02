@@ -56,7 +56,13 @@ describe('CarriersService writes a position only when it is valid', () => {
 		mockDb.create.mockReset();
 		mockDb.create.mockImplementation(async (obj) => obj);
 		mockDb.get.mockReset();
-		mockDb.get.mockReturnValue(of({ id: CARRIER, isDeleted: false }));
+		mockDb.get.mockReturnValue(
+			of({
+				id: CARRIER,
+				isDeleted: false,
+				geoLocation: { city: 'Sofia', loc: point(23.32, 42.69) },
+			}),
+		);
 
 		service = new CarriersService((() => ({})) as any);
 	});
@@ -98,6 +104,40 @@ describe('CarriersService writes a position only when it is valid', () => {
 			expect(mockDb.update.mock.calls).toEqual([
 				[CARRIER, { 'geoLocation.city': 'Plovdiv' }],
 			]);
+		});
+
+		it('replaces the stored address with a whole new one, so a postcode left out is dropped', async () => {
+			const geoLocation = {
+				countryId: 0,
+				city: 'Ruse',
+				streetAddress: 'Danube',
+				house: '5',
+				loc: point(25.95, 43.85),
+			};
+
+			await service.updateById(CARRIER, { geoLocation } as any);
+
+			expect(mockDb.update.mock.calls).toEqual([
+				[CARRIER, { geoLocation }],
+			]);
+		});
+
+		it('refuses a merge without loc on a carrier without a position, and writes nothing', async () => {
+			// a carrier may be registered without a geoLocation
+			mockDb.get.mockReturnValue(of({ id: CARRIER, isDeleted: false }));
+
+			await expect(
+				service.updateById(CARRIER, {
+					geoLocation: { city: 'Plovdiv' },
+				} as any),
+			).rejects.toThrow('Invalid location');
+			await expect(
+				service.updateById(CARRIER, {
+					'geoLocation.city': 'Plovdiv',
+				} as any),
+			).rejects.toThrow('Invalid location');
+
+			expect(mockDb.update).not.toHaveBeenCalled();
 		});
 
 		it('refuses a geoLocation with a bad loc and writes nothing', async () => {

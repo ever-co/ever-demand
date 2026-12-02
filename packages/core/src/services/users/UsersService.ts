@@ -29,6 +29,7 @@ import IService from '../IService';
 import { stripProtectedFields } from '../stripProtectedFields';
 import {
 	mergeGeoLocationUpdate,
+	throwIfGeoLocationMergeWithoutStoredLoc,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -283,7 +284,8 @@ export class UsersService
 		const update = mergeGeoLocationUpdate(userCreateObject);
 		throwIfInvalidGeoLocationWrite(update);
 
-		await this.throwIfNotExists(id);
+		const user = await this.throwIfNotExists(id);
+		throwIfGeoLocationMergeWithoutStoredLoc(update, user);
 		return super.update(id, stripProtectedFields(update));
 	}
 
@@ -597,11 +599,13 @@ export class UsersService
 	 * @param {string} userId
 	 * @memberof UsersService
 	 */
-	async throwIfNotExists(userId: string) {
+	async throwIfNotExists(userId: string): Promise<User> {
 		const user = await super.get(userId).pipe(first()).toPromise();
 
 		if (!user || user.isDeleted) {
 			throw Error(`Customer with id '${userId}' does not exists!`);
 		}
+
+		return user;
 	}
 }

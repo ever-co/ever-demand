@@ -20,12 +20,17 @@ describe('CarrierResolver.updateCarrier geoLocation', () => {
 
 	let resolver: CarrierResolver;
 	let update: jest.Mock;
+	let throwIfNotExists: jest.Mock;
 
 	beforeEach(() => {
 		update = jest.fn(async (_id, updateInput) => ({ id, ...updateInput }));
+		throwIfNotExists = jest.fn(async () => ({
+			id,
+			geoLocation: { city: 'Sofia', loc: point(23.32, 42.69) },
+		}));
 
 		const carriersService = {
-			throwIfNotExists: jest.fn(async () => undefined),
+			throwIfNotExists,
 			update,
 		};
 
@@ -56,6 +61,39 @@ describe('CarrierResolver.updateCarrier geoLocation', () => {
 		expect(update.mock.calls).toEqual([
 			[id, { 'geoLocation.city': 'Plovdiv' }],
 		]);
+	});
+
+	it('replaces the stored address with a whole new one (the merchant app form)', async () => {
+		const geoLocation = {
+			countryId: 33,
+			city: 'Ruse',
+			streetAddress: 'Danube',
+			postcode: '',
+			house: '5',
+			loc: point(25.95, 43.85),
+		};
+
+		await resolver.updateCarrier(undefined, {
+			id,
+			updateInput: { firstName: 'New', geoLocation },
+		});
+
+		expect(update.mock.calls).toEqual([
+			[id, { firstName: 'New', geoLocation }],
+		]);
+	});
+
+	it('refuses a merge without loc on a carrier without a position', async () => {
+		throwIfNotExists.mockResolvedValue({ id });
+
+		await expect(
+			resolver.updateCarrier(undefined, {
+				id,
+				updateInput: { geoLocation: { city: 'Plovdiv' } },
+			}),
+		).rejects.toThrow('Invalid location');
+
+		expect(update).not.toHaveBeenCalled();
 	});
 
 	it('refuses a geoLocation with a bad loc and writes nothing', async () => {
