@@ -24,6 +24,7 @@ import { env } from '../../env';
 import { AuthService, AuthServiceFactory } from '../auth';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
+import { throwIfInvalidGeoPoint } from '../../helpers/geoLocation';
 import { stripProtectedFields } from '../stripProtectedFields';
 import { TenantContext } from '../../tenant/tenant-context';
 
@@ -223,6 +224,8 @@ export class CarriersService extends DBService<Carrier>
 		@serialization((gl: IGeoLocation) => new GeoLocation(gl))
 		geoLocation: GeoLocation
 	): Promise<Carrier> {
+		throwIfInvalidGeoPoint(geoLocation);
+
 		await this.throwIfNotExists(carrierId);
 		return super.update(carrierId, { geoLocation });
 	}
