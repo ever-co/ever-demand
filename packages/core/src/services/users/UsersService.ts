@@ -28,6 +28,7 @@ import { DevicesService } from '../devices';
 import IService from '../IService';
 import { stripProtectedFields } from '../stripProtectedFields';
 import {
+	mergeGeoLocationUpdate,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -277,10 +278,13 @@ export class UsersService
 		id: string,
 		userCreateObject: IUserCreateObject
 	): Promise<User> {
-		throwIfInvalidGeoLocationWrite(userCreateObject);
+		// A partial `geoLocation` is merged into the stored one (dotted `$set`
+		// paths), so fields the caller did not send keep their stored values.
+		const update = mergeGeoLocationUpdate(userCreateObject);
+		throwIfInvalidGeoLocationWrite(update);
 
 		await this.throwIfNotExists(id);
-		return super.update(id, stripProtectedFields(userCreateObject));
+		return super.update(id, stripProtectedFields(update));
 	}
 
 	/**

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import {
-	invalidGeoLocations,
+	invalidGeoLocationUpdates,
+	point,
 	validGeoLocations,
 } from '../services/geoLocationCases';
 
@@ -35,8 +36,30 @@ describe('CarrierResolver.updateCarrier geoLocation', () => {
 		);
 	});
 
-	it('refuses a geoLocation without a valid loc and writes nothing', async () => {
-		for (const geoLocation of invalidGeoLocations) {
+	it('keeps the stored city, street and postcode when only loc is sent', async () => {
+		const loc = point(23.32, 42.69);
+
+		await resolver.updateCarrier(undefined, {
+			id,
+			updateInput: { geoLocation: { loc } },
+		});
+
+		expect(update.mock.calls).toEqual([[id, { 'geoLocation.loc': loc }]]);
+	});
+
+	it('keeps the stored loc when only city is sent', async () => {
+		await resolver.updateCarrier(undefined, {
+			id,
+			updateInput: { geoLocation: { city: 'Plovdiv' } },
+		});
+
+		expect(update.mock.calls).toEqual([
+			[id, { 'geoLocation.city': 'Plovdiv' }],
+		]);
+	});
+
+	it('refuses a geoLocation with a bad loc and writes nothing', async () => {
+		for (const geoLocation of invalidGeoLocationUpdates) {
 			await expect(
 				resolver.updateCarrier(undefined, {
 					id,
@@ -48,7 +71,7 @@ describe('CarrierResolver.updateCarrier geoLocation', () => {
 		expect(update).not.toHaveBeenCalled();
 	});
 
-	it('stores a valid position unchanged, the borders included', async () => {
+	it('stores a valid position field by field, the borders included', async () => {
 		for (const geoLocation of validGeoLocations) {
 			update.mockClear();
 
@@ -57,7 +80,15 @@ describe('CarrierResolver.updateCarrier geoLocation', () => {
 				updateInput: { geoLocation },
 			});
 
-			expect(update.mock.calls).toEqual([[id, { geoLocation }]]);
+			expect(update.mock.calls).toEqual([
+				[
+					id,
+					{
+						'geoLocation.city': geoLocation.city,
+						'geoLocation.loc': geoLocation.loc,
+					},
+				],
+			]);
 		}
 	});
 

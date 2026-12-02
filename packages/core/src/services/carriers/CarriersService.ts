@@ -25,6 +25,7 @@ import { AuthService, AuthServiceFactory } from '../auth';
 import IPagingOptions from '@modules/server.common/interfaces/IPagingOptions';
 import { throwIfInvalidSkippedOrderIds } from '../../helpers/objectIds';
 import {
+	mergeGeoLocationUpdate,
 	throwIfInvalidGeoLocationWrite,
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
@@ -240,10 +241,14 @@ export class CarriersService extends DBService<Carrier>
 		updateObject: Partial<Carrier>
 	): Promise<Carrier> {
 		throwIfInvalidSkippedOrderIds(updateObject);
-		throwIfInvalidGeoLocationWrite(updateObject);
+
+		// A partial `geoLocation` is merged into the stored one (dotted `$set`
+		// paths), so fields the caller did not send keep their stored values.
+		const update = mergeGeoLocationUpdate(updateObject);
+		throwIfInvalidGeoLocationWrite(update);
 
 		await this.throwIfNotExists(id);
-		return super.update(id, stripProtectedFields(updateObject));
+		return super.update(id, stripProtectedFields(update));
 	}
 
 	async increaseNumberOfDeliveries(

@@ -20,6 +20,57 @@ export function throwIfInvalidGeoPoint(
 }
 
 /**
+ * For an UPDATE object: turns a partial `geoLocation` sub-document into dotted
+ * `geoLocation.<field>` paths, so the write is a `$set` of just those fields.
+ * Written as a whole sub-document, `{ geoLocation: { loc } }` would replace the
+ * stored one and wipe its city, street, house, postcode and country.
+ *
+ * - No `geoLocation`, or one that is not a plain object (`null`, ...): the
+ *   input is returned as it is (`throwIfInvalidGeoLocationWrite` refuses
+ *   `null`).
+ * - A field sent as `undefined` is left out; one sent as `null` is written as
+ *   `null`.
+ * - A dotted `geoLocation.<field>` already in the input wins over the same
+ *   field inside `geoLocation`.
+ * - A field name with a `.` or starting with `$` is refused, as it would
+ *   reach into other paths or be read as an operator.
+ *
+ * Returns a new object; the input is not changed. Do not use it for a create:
+ * a new document has no stored position to merge into.
+ */
+export function mergeGeoLocationUpdate<T>(input: T): T {
+	if (input == null || typeof input !== 'object' || Array.isArray(input)) {
+		return input;
+	}
+
+	const { geoLocation, ...rest } = input as Record<string, unknown>;
+
+	if (
+		geoLocation == null ||
+		typeof geoLocation !== 'object' ||
+		Array.isArray(geoLocation)
+	) {
+		return input;
+	}
+
+	const merged: Record<string, unknown> = { ...rest };
+
+	for (const [field, value] of Object.entries(geoLocation)) {
+		if (field.includes('.') || field.startsWith('$')) {
+			throw new Error(`Invalid geoLocation field: ${field}`);
+		}
+
+		const path = `geoLocation.${field}`;
+
+		if (value !== undefined && !(path in merged)) {
+			merged[path] = value;
+		}
+	}
+
+	return merged as T;
+}
+
+/**
  * For a create or update object that may carry a `geoLocation`: throws unless
  * the position it writes is a valid GeoJSON point (`throwIfInvalidGeoPoint`).
  *

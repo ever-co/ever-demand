@@ -1,4 +1,47 @@
-import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
+import {
+	mergeGeoLocationUpdate,
+	throwIfInvalidGeoLocationWrite,
+} from '../../helpers/geoLocation';
+
+describe('mergeGeoLocationUpdate', () => {
+	it('turns geoLocation into dotted paths and leaves other fields alone', () => {
+		const input = {
+			firstName: 'New',
+			geoLocation: { city: 'Sofia', loc: { type: 'Point', coordinates: [1, 2] } },
+		};
+
+		expect(mergeGeoLocationUpdate(input)).toEqual({
+			firstName: 'New',
+			'geoLocation.city': 'Sofia',
+			'geoLocation.loc': { type: 'Point', coordinates: [1, 2] },
+		});
+		// the input is not changed
+		expect(input.geoLocation.city).toBe('Sofia');
+	});
+
+	it('returns an update without a usable geoLocation as it is', () => {
+		const noGeoLocation = { firstName: 'New' };
+		const nullGeoLocation = { geoLocation: null };
+
+		expect(mergeGeoLocationUpdate(noGeoLocation)).toBe(noGeoLocation);
+		expect(mergeGeoLocationUpdate(nullGeoLocation)).toBe(nullGeoLocation);
+		expect(mergeGeoLocationUpdate(null)).toBeNull();
+		expect(mergeGeoLocationUpdate(undefined)).toBeUndefined();
+	});
+
+	it('writes nothing for an empty geoLocation', () => {
+		expect(mergeGeoLocationUpdate({ geoLocation: {} })).toEqual({});
+	});
+
+	it('lets a dotted path already in the update win', () => {
+		expect(
+			mergeGeoLocationUpdate({
+				geoLocation: { city: 'Sofia' },
+				'geoLocation.city': 'Plovdiv',
+			}),
+		).toEqual({ 'geoLocation.city': 'Plovdiv' });
+	});
+});
 import { point } from './services/geoLocationCases';
 
 describe('throwIfInvalidGeoLocationWrite', () => {

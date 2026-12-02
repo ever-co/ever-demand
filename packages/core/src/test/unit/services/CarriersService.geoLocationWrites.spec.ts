@@ -1,6 +1,11 @@
 import 'reflect-metadata';
 import { of } from 'rxjs';
-import { invalidGeoLocations, point, validGeoLocations } from './geoLocationCases';
+import {
+	invalidGeoLocations,
+	invalidGeoLocationUpdates,
+	point,
+	validGeoLocations,
+} from './geoLocationCases';
 
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
 // this unit test: the DBService base is a stub that records the writes of
@@ -57,20 +62,46 @@ describe('CarriersService writes a position only when it is valid', () => {
 	});
 
 	describe('updateById', () => {
-		it('stores a valid position unchanged, the borders included', async () => {
+		it('stores a valid position field by field, the borders included', async () => {
 			for (const geoLocation of validGeoLocations) {
 				mockDb.update.mockClear();
 
 				await service.updateById(CARRIER, { geoLocation } as any);
 
 				expect(mockDb.update.mock.calls).toEqual([
-					[CARRIER, { geoLocation }],
+					[
+						CARRIER,
+						{
+							'geoLocation.city': geoLocation.city,
+							'geoLocation.loc': geoLocation.loc,
+						},
+					],
 				]);
 			}
 		});
 
-		it('refuses a geoLocation without a valid loc and writes nothing', async () => {
-			for (const geoLocation of invalidGeoLocations) {
+		it('keeps the stored city, street and postcode when only loc is sent', async () => {
+			const loc = point(23.32, 42.69);
+
+			await service.updateById(CARRIER, { geoLocation: { loc } } as any);
+
+			expect(mockDb.update.mock.calls).toEqual([
+				[CARRIER, { 'geoLocation.loc': loc }],
+			]);
+		});
+
+		it('keeps the stored loc when only city is sent', async () => {
+			await service.updateById(CARRIER, {
+				geoLocation: { city: 'Plovdiv' },
+			} as any);
+
+			expect(mockDb.update.mock.calls).toEqual([
+				[CARRIER, { 'geoLocation.city': 'Plovdiv' }],
+			]);
+		});
+
+		it('refuses a geoLocation with a bad loc and writes nothing', async () => {
+			for (const geoLocation of invalidGeoLocationUpdates) {
 				await expect(
 					service.updateById(CARRIER, {
 						firstName: 'New',
@@ -84,7 +115,9 @@ describe('CarriersService writes a position only when it is valid', () => {
 
 		it('refuses before it reads the carrier', async () => {
 			await expect(
-				service.updateById(CARRIER, { geoLocation: { city: 'x' } } as any),
+				service.updateById(CARRIER, {
+					geoLocation: { loc: point(0, 91) },
+				} as any),
 			).rejects.toThrow('Invalid location');
 
 			expect(mockDb.get).not.toHaveBeenCalled();
