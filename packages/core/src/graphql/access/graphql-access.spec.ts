@@ -69,6 +69,16 @@ describe('GRAPHQL_ACCESS', () => {
 		).toEqual([]);
 	});
 
+	it('keeps customer registration, with or without a token, open to a shop of the tenant', () => {
+		const anonymous: TenantCtx = { tenantId: 't' };
+
+		for (const op of ['registerUser', 'registerUserWithToken']) {
+			expect(GRAPHQL_ACCESS[op]).toBe('public');
+			expect(isAllowed(GRAPHQL_ACCESS[op], anonymous)).toBe(true);
+			expect(isAllowed(GRAPHQL_ACCESS[op], { tenantId: null })).toBe(false);
+		}
+	});
+
 	it('keeps member management, billing and the tenant list away from staff', () => {
 		const staff: TenantCtx = {
 			tenantId: 't',

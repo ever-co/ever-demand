@@ -148,6 +148,14 @@ export class UserResolver {
 	}
 
 	@Mutation()
+	async registerUserWithToken(
+		_,
+		{ registerInput }: { registerInput: IUserRegistrationInput }
+	) {
+		return this._usersAuthService.registerWithToken(registerInput);
+	}
+
+	@Mutation()
 	async userLogin(
 		_,
 		{ email, password }: { email: string; password: string }

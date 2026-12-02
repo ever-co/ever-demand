@@ -1,6 +1,7 @@
 import { gql } from '@apollo/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '../apollo/client';
+import { getUser } from '../auth/auth';
 import { config } from '../config';
 import {
   resolveClientTenant,
@@ -259,6 +260,137 @@ describe('GraphQL requests carry the tenant', () => {
     await client.query({ query });
 
     expect(headersOf(fetch)).not.toHaveProperty(TENANT_HEADER.toLowerCase());
+  });
+
+  /** A login token (unsigned: the client only reads the tenant claim). */
+  const tokenOf = (claims: Record<string, unknown>) =>
+    `h.${btoa(JSON.stringify(claims)).replace(/=+$/, '')}.s`;
+  const TOKEN_TENANT = '0000000000000000000000aa';
+
+  it("an authorization header with the customer's token, and the tenant of the token", async () => {
+    const fetch = fakeFetch();
+    const token = tokenOf({ id: 'u1', role: 'user', tenantId: TOKEN_TENANT });
+    const client = createClient(
+      'http://api.test/graphql',
+      () => TOKEN_TENANT,
+      () => token,
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)).toMatchObject({
+      authorization: `Bearer ${token}`,
+      [TENANT_HEADER.toLowerCase()]: TOKEN_TENANT,
+    });
+  });
+
+  it('with a token, a tenant of a link or an earlier visit that differs from the token cannot break the saved session', async () => {
+    const fetch = fakeFetch();
+    const token = tokenOf({ id: 'u1', role: 'user', tenantId: TOKEN_TENANT });
+    const client = createClient(
+      'http://api.test/graphql',
+      () => 'shop-b',
+      () => token,
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)[TENANT_HEADER.toLowerCase()]).toBe(TOKEN_TENANT);
+  });
+
+  it('with a token without a tenant claim, no tenant is named (the default tenant)', async () => {
+    const fetch = fakeFetch();
+    const token = tokenOf({ id: 'u1', role: 'user' });
+    const client = createClient(
+      'http://api.test/graphql',
+      () => 'shop-b',
+      () => token,
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)).not.toHaveProperty(TENANT_HEADER.toLowerCase());
+    expect(headersOf(fetch).authorization).toBe(`Bearer ${token}`);
+  });
+
+  it('no authorization header without a token', async () => {
+    const fetch = fakeFetch();
+    const client = createClient(
+      'http://api.test/graphql',
+      () => 'acme',
+      () => undefined,
+    );
+
+    await client.query({ query });
+
+    expect(headersOf(fetch)).not.toHaveProperty('authorization');
+  });
+
+  it('the token is read from the stored customer at request time', async () => {
+    const fetch = fakeFetch();
+    const client = createClient('http://api.test/graphql', () => null);
+
+    await client.query({ query, fetchPolicy: 'network-only' });
+    window.localStorage.setItem('user', JSON.stringify({ id: 'u1', token: 'jwt-2' }));
+    await client.query({ query, fetchPolicy: 'network-only' });
+    window.localStorage.removeItem('user');
+
+    expect(headersOf(fetch, 0)).not.toHaveProperty('authorization');
+    expect(headersOf(fetch, 1).authorization).toBe('Bearer jwt-2');
+  });
+
+  describe('a customer saved for one tenant, the shop opened for another', () => {
+    const saved = (tenant: string | null) =>
+      window.localStorage.setItem(
+        'user',
+        JSON.stringify({ id: 'u1', token: 'jwt-a', tenant }),
+      );
+
+    afterEach(() => window.localStorage.removeItem('user'));
+
+    it('sends no token (and the tenant of the link), so the request is not refused', async () => {
+      saved('shop-a');
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-b');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch)).not.toHaveProperty('authorization');
+      expect(headersOf(fetch)[TENANT_HEADER.toLowerCase()]).toBe('shop-b');
+    });
+
+    it('sends the token again in the tenant the customer belongs to', async () => {
+      saved('shop-a');
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-a');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch).authorization).toBe('Bearer jwt-a');
+    });
+
+    it('a customer saved without a tenant (before this field) keeps its token', async () => {
+      window.localStorage.setItem(
+        'user',
+        JSON.stringify({ id: 'u1', token: 'jwt-old' }),
+      );
+      const fetch = fakeFetch();
+      const client = createClient('http://api.test/graphql', () => 'shop-b');
+
+      await client.query({ query });
+
+      expect(headersOf(fetch).authorization).toBe('Bearer jwt-old');
+    });
+
+    it('getUser does not return the customer of another tenant, and returns it for its own', () => {
+      saved('shop-a');
+
+      expect(getUser('shop-b')).toEqual({});
+      expect(getUser('shop-a')).toMatchObject({ id: 'u1', token: 'jwt-a' });
+      saved(null);
+      expect(getUser(null)).toMatchObject({ id: 'u1' });
+      expect(getUser('shop-b')).toEqual({});
+    });
   });
 
   it('the tenant is read at request time (a ?tenant= link in the browser)', async () => {

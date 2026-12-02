@@ -134,7 +134,15 @@ describe('login page', () => {
 							password: '',
 						},
 					},
-					result: { data: { registerUser: { __typename: 'User', id: 'u42' } } },
+					result: {
+						data: {
+							registerUserWithToken: {
+								__typename: 'UserLoginInfo',
+								token: 'jwt-42',
+								user: { __typename: 'User', id: 'u42' },
+							},
+						},
+					},
 				},
 			],
 		});
@@ -152,7 +160,7 @@ describe('login page', () => {
 
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'));
 		expect(setUser).toHaveBeenCalledWith(
-			expect.objectContaining({ id: 'u42' }),
+			expect.objectContaining({ id: 'u42', token: 'jwt-42' }),
 		);
 		expect(
 			screen.getByRole('heading', { name: 'What is your address?' }),

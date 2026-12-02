@@ -1,17 +1,41 @@
+import { shopTenant } from '../utilities/tenant';
+
 /** The signed-up customer and the chosen locale, kept in localStorage. */
 export interface StoredUser {
 	id?: string;
 	token?: string;
+	/**
+	 * The tenant the shop ran for when the customer signed up (`shopTenant()`, null for none).
+	 * The customer and the token belong to that tenant only.
+	 */
+	tenant?: string | null;
 }
 
 export const isBrowser = () => typeof window !== 'undefined';
 
-export const getUser = (): StoredUser => {
+/**
+ * The saved customer of the tenant the shop runs for now. A customer saved for another tenant
+ * (the shop was opened with a `?tenant=` link of another one) is not returned, so its id and token
+ * are neither shown nor sent there: the visitor signs up in this tenant. It stays saved, and
+ * comes back with the tenant it belongs to. A customer saved without a tenant (before this
+ * field) is returned as before.
+ */
+export const getUser = (currentTenant: string | null = shopTenant()): StoredUser => {
 	if (!isBrowser()) {
 		return {};
 	}
 	try {
-		return JSON.parse(window.localStorage.getItem('user') || '{}') || {};
+		const user: StoredUser =
+			JSON.parse(window.localStorage.getItem('user') || '{}') || {};
+
+		if (
+			user.tenant !== undefined &&
+			(user.tenant ?? null) !== (currentTenant ?? null)
+		) {
+			return {};
+		}
+
+		return user;
 	} catch {
 		return {};
 	}

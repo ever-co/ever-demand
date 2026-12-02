@@ -140,6 +140,46 @@ export function shopTenant(): string | null {
   });
 }
 
+/**
+ * The `tenantId` claim of a login token (read, not verified: the API verifies it), or null when
+ * the token has none (tokens issued before tenants existed belong to the default tenant).
+ */
+export function tokenTenantId(token: string | null | undefined): string | null {
+  const payload = String(token ?? '')
+    .replace(/^bearer\s+/i, '')
+    .split('.')[1];
+
+  if (!payload || typeof atob !== 'function') {
+    return null;
+  }
+
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(
+      atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)),
+    );
+
+    return typeof claims?.tenantId === 'string' && isTenantKey(claims.tenantId)
+      ? claims.tenantId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tenant to send next to a login token. A token carries its tenant and wins on the server,
+ * which refuses (403) a `Tenant-Id` naming another one: with a token, send the token's own tenant
+ * (or none for an old token without the claim), never the resolved one. So a `?tenant=` link or a
+ * kept tenant that differs from the saved customer's cannot break the saved session.
+ */
+export function tenantToSend(
+  tenant: string | null,
+  token: string | null | undefined,
+): string | null {
+  return token ? tokenTenantId(token) : tenant;
+}
+
 /** Headers for an API request: `Tenant-Id` when the shop knows its tenant. */
 export function tenantHeaders(
   tenant: string | null = shopTenant(),

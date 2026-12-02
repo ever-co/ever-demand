@@ -11,8 +11,12 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * The roles come from the handshake: the merchant, carrier and admin apps
  * send their login token there (common-angular SOCKET_AUTH) and reconnect
  * after a login. Listeners that also take a `token` argument keep checking
- * it. Customer flows of the shops stay public, as before (DESIGN.md §5,
- * follow-up: customer ownership checks).
+ * it. Customer flows of the shops stay public for now (DESIGN.md §5,
+ * follow-up: customer ownership checks). The shops now get a customer login
+ * token at registration (`user-auth.registerWithToken`) and send it in their
+ * handshake, which the ownership checks need; they are not enforced yet, so a
+ * shop session from before this change (a stored customer id, no token) keeps
+ * working.
  */
 export type SocketAccess = GraphQLAccess;
 
@@ -162,6 +166,8 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 
 	// customers (shops)
 	'user-auth.register': 'public',
+	// also returns the login token of the customer it just created
+	'user-auth.registerWithToken': 'public',
 	'user-auth.updatePassword': 'public',
 	'user-auth.addRegistrationInfo': 'public',
 	'user-auth.login': 'public',

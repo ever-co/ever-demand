@@ -135,14 +135,19 @@ class InviteService {
     }
   }
 
-  /// `user-auth.register` with the invite's apartment and geoLocation, then
-  /// back to product details (`_backToDetails`) or to the products.
+  /// `user-auth.registerWithToken` with the invite's apartment and
+  /// geoLocation; the customer's token is kept next to the id and the sockets
+  /// handshake again with it. Then back to product details
+  /// (`_backToDetails`) or to the products.
   Future<InviteOutcome> register(Invite invite) async {
-    final User user = await api.userAuth.register(
+    final ({User user, String token}) registered =
+        await api.userAuth.registerWithToken(
       apartment: invite.apartment,
       geoLocation: invite.rawGeoLocation,
     );
-    store.userId = user.id;
+    store.userId = registered.user.id;
+    store.token = registered.token;
+    api.reconnect();
     final String? backToDetails = store.backToDetails;
     if (backToDetails != null) {
       store.backToDetails = null;

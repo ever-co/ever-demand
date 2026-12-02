@@ -235,6 +235,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	user: 'public',
 	getOrders: 'public',
 	registerUser: 'public',
+	// also returns the login token of the customer it just created
+	registerUserWithToken: 'public',
 	updateUser: 'public',
 	userLogin: 'public',
 	addUserRegistrationInfo: 'public',

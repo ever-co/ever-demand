@@ -20,7 +20,10 @@ void main() {
     final TestEnv env = TestEnv(startupDone: false);
     env.serverDefaults(invites: true, registrationRequired: true);
     env.pyro
-      ..onCall('user-auth.register', (_) => userJson(id: 'u1'))
+      ..onCall(
+        'user-auth.registerWithToken',
+        (_) => <String, Object?>{'user': userJson(id: 'u1'), 'token': 'jwt-u1'},
+      )
       ..onValue('user.get', userJson())
       ..onCall('warehouse-orders.create', (_) => orderJson(id: 'o1'))
       ..onValue('order.get', orderJson(id: 'o1'))

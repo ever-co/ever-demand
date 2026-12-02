@@ -10,15 +10,18 @@ import { sessionActions } from '../store/session';
  * back to the product details that sent the visitor here, or to the products.
  */
 export function useRegister() {
-	const { routers } = useServices();
+	const { routers, reconnect } = useServices();
 	const store = useAppStore();
 
 	return useCallback(
 		async (invite: Invite): Promise<string> => {
-			const user = await routers.userAuth.register({
+			const { user, token } = await routers.userAuth.registerWithToken({
 				user: { apartment: invite.apartment, geoLocation: invite.geoLocation },
 			});
 			store.dispatch(sessionActions.setUserId(user.id));
+			// keep the token next to the id; the sockets handshake again with it
+			store.dispatch(sessionActions.setToken(token));
+			reconnect();
 
 			const { backToDetails, warehouseId } = store.getState().session;
 			if (backToDetails) {
@@ -30,6 +33,6 @@ export function useRegister() {
 			}
 			return user.id;
 		},
-		[routers, store],
+		[routers, reconnect, store],
 	);
 }

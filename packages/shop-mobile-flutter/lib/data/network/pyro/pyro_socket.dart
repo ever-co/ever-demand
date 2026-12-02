@@ -29,6 +29,11 @@ abstract interface class PyroSocket {
 
   void connect();
 
+  /// Drops the connection so the socket handshakes again, reading the
+  /// current `auth` (call it after the customer's token changed). It connects
+  /// again by itself, like after any disconnect.
+  void reconnect();
+
   void dispose();
 }
 
@@ -123,6 +128,20 @@ class SocketIoPyroSocket implements PyroSocket {
 
   @override
   void connect() => _socket.connect();
+
+  /// Drops the socket, also one that is still connecting with the old [auth]
+  /// (no token yet), and connects again after the usual 1 s, whose handshake
+  /// reads the current [auth]. The timer is set here too: a socket that was
+  /// not connected may send no disconnect event.
+  @override
+  void reconnect() {
+    if (_disposed) return;
+    _socket.disconnect();
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(_reconnectDelay, () {
+      if (!_disposed && !_socket.connected) _socket.connect();
+    });
+  }
 
   @override
   void dispose() {

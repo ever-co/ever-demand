@@ -33,7 +33,7 @@ export const DEFAULT_OPTIONS = {
 export interface GraphQLClientOptions {
 	httpEndpoint: string;
 	subscriptionsEndpoint: string;
-	/** The shop never stores a token; kept so the header matches the other apps. */
+	/** The customer's login token (the session's), sent as `authorization: Bearer`; null = none. */
 	getToken?: () => string | null;
 	/** The shop's tenant, read for every request and every (re)connect; null = none sent. */
 	getTenant?: () => string | null;

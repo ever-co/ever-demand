@@ -25,6 +25,8 @@ export interface Services {
 	/** Opens `tel:` links; resolves false when the device cannot call. */
 	call(phone: string): Promise<boolean>;
 	fetch: typeof fetch;
+	/** Connects the sockets again, so their handshake sends the customer's current token. */
+	reconnect(): void;
 	/** Closes sockets; called when the app unmounts (tests, fast refresh). */
 	dispose(): void;
 }
@@ -73,6 +75,7 @@ export function createServices(environment: Environment = defaultEnv, getToken: 
 		platform: devicePlatform(),
 		call: callNumber,
 		fetch: (input, init) => fetch(input, init),
+		reconnect: () => rpc.reconnect(),
 		dispose: () => {
 			rpc.close();
 			apollo.stop();

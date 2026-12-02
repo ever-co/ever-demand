@@ -14,7 +14,10 @@ void main() {
       ..inviteSystem = true
       ..deviceId = 'd1';
     env.pyro
-      ..onCall('user-auth.register', (_) => userJson(id: 'u5'))
+      ..onCall(
+        'user-auth.registerWithToken',
+        (_) => <String, Object?>{'user': userJson(id: 'u5'), 'token': 'jwt-u5'},
+      )
       ..onValue('user.get', userJson(id: 'u5'))
       ..onValue('user-products.getPlaceholder', '')
       ..onCall(
@@ -38,6 +41,7 @@ void main() {
       await settle(tester);
       expect(env.pyro.callsTo('invite.getByCode'), hasLength(1));
       expect(env.store.userId, 'u5');
+      expect(env.store.token, 'jwt-u5');
       expect(find.byKey(const Key('products-screen')), findsOneWidget);
     });
 

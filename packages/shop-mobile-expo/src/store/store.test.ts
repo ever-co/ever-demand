@@ -20,6 +20,13 @@ describe('session slice (the Ionic localStorage keys)', () => {
 		expect(state).toMatchObject({ orderId: null, startOrderDate: null, endOrderTime: null, orderWarehouseId: 'w1' });
 	});
 
+	it("keeps the customer's token next to the id, and drops it on null", () => {
+		let state = sessionReducer(undefined, sessionActions.setUserId('u1'));
+		state = sessionReducer(state, sessionActions.setToken('jwt-1'));
+		expect(state).toMatchObject({ userId: 'u1', token: 'jwt-1' });
+		expect(sessionReducer(state, sessionActions.setToken(null)).token).toBeNull();
+	});
+
 	it('remembers a "browse first" buy and switches registration to once', () => {
 		const state = sessionReducer(
 			session({ registrationSystem: RegistrationSystem.Disabled }),
@@ -84,6 +91,32 @@ describe('persistence', () => {
 		await hydrateSession(next);
 		expect(next.getState().session.userId).toBe('user-1');
 		expect(next.getState().ui.payingOrderIds).toEqual([]);
+	});
+
+	it('connects the sockets again once a saved token is loaded (they opened without it), and only then', async () => {
+		await AsyncStorage.setItem(
+			SESSION_STORAGE_KEY,
+			JSON.stringify({ userId: 'user-1', token: 'jwt-1' }),
+		);
+		const reconnect = jest.fn();
+		const store = createAppStore();
+
+		// the sockets handshake now, before the storage read has finished: no token yet
+		const handshakeToken = () => store.getState().session.token;
+		expect(handshakeToken()).toBeNull();
+
+		const loading = hydrateSession(store, reconnect);
+		expect(reconnect).not.toHaveBeenCalled();
+		await loading;
+
+		expect(reconnect).toHaveBeenCalledTimes(1);
+		// the handshake that reconnect() starts reads the loaded token
+		expect(handshakeToken()).toBe('jwt-1');
+
+		await AsyncStorage.clear();
+		const anonymous = createAppStore();
+		await hydrateSession(anonymous, reconnect);
+		expect(reconnect).toHaveBeenCalledTimes(1);
 	});
 });
 

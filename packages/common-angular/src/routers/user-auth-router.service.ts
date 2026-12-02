@@ -29,6 +29,24 @@ export class UserAuthRouter implements IUserAuthRouter {
 		return this._userFactory(u);
 	}
 
+	/**
+	 * Register Customer and get the login token of the new customer
+	 * (same invite rules as `register`)
+	 */
+	async registerWithToken(
+		input: IUserRegistrationInput
+	): Promise<IUserLoginResponse> {
+		const res = await this.router.run<IUserLoginResponse>(
+			'registerWithToken',
+			input
+		);
+
+		return {
+			token: res.token,
+			user: this._userFactory(res.user),
+		};
+	}
+
 	async addRegistrationInfo(
 		id: User['id'],
 		info: AddableRegistrationInfo

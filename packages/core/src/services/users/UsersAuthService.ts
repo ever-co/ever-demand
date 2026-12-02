@@ -18,6 +18,7 @@ import { env } from '../../env';
 import Logger from 'bunyan';
 import { stripProtectedFields } from '../stripProtectedFields';
 import { throwIfInvalidGeoLocationWrite } from '../../helpers/geoLocation';
+import { TenantContext } from '../../tenant/tenant-context';
 
 /**
  * Customers Authentication Service
@@ -105,6 +106,29 @@ export class UsersAuthService extends EntityService<User>
 		});
 
 		return user;
+	}
+
+	/**
+	 * Registers a Customer (as `register`) and returns the login token of the
+	 * record it just created. The token is signed for that new record only
+	 * (AuthService.issueToken): no call can ask for a token for an id.
+	 */
+	@asyncListener()
+	async registerWithToken(
+		input: IUserRegistrationInput
+	): Promise<IUserLoginResponse> {
+		const user = await this.register(input);
+		// the tenant of the new record (the shop's), never the default one by mistake
+		const token = await this.authService.issueToken({
+			id: user.id,
+			tenantId: user.tenantId ?? TenantContext.tenantId() ?? undefined,
+		});
+
+		if (token == null) {
+			throw new Error('The tenant of this shop is not active');
+		}
+
+		return { user, token };
 	}
 
 	/**

@@ -3,6 +3,7 @@ import 'package:shop_flutter_mobile/data/models/geo.dart';
 import 'package:shop_flutter_mobile/data/models/invite.dart';
 import 'package:shop_flutter_mobile/data/models/order.dart';
 import 'package:shop_flutter_mobile/data/models/user.dart';
+import 'package:shop_flutter_mobile/data/network/pyro/pyro_router.dart';
 import 'package:shop_flutter_mobile/data/repositories/shop_api.dart';
 
 import '../helpers/fake_pyro.dart';
@@ -115,6 +116,28 @@ void main() {
     expect(backend.callsTo('user-auth.register').single.single, <String, Object?>{
       'user': <String, Object?>{'apartment': '3', 'geoLocation': geoJson()},
     });
+  });
+
+  test('user-auth registerWithToken returns the customer and the token', () async {
+    backend.onCall(
+      'user-auth.registerWithToken',
+      (_) => <String, Object?>{'user': userJson(id: 'u9'), 'token': 'jwt-u9'},
+    );
+    final ({User user, String token}) r =
+        await api.userAuth.registerWithToken(apartment: '3', geoLocation: geoJson());
+    expect(r.user.id, 'u9');
+    expect(r.token, 'jwt-u9');
+    expect(backend.callsTo('user-auth.registerWithToken').single.single, <String, Object?>{
+      'user': <String, Object?>{'apartment': '3', 'geoLocation': geoJson()},
+    });
+  });
+
+  test('user-auth registerWithToken refuses an answer without a token', () async {
+    backend.onCall('user-auth.registerWithToken', (_) => <String, Object?>{'user': userJson(id: 'u9')});
+    expect(
+      api.userAuth.registerWithToken(apartment: '3', geoLocation: geoJson()),
+      throwsA(isA<PyroError>()),
+    );
   });
 
   test('user router: get, cards, email, payment method, info pages', () async {
