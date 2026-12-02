@@ -14,6 +14,7 @@ import {
 	FormGroup,
 	Validators,
 	AbstractControl,
+	ValidationErrors,
 } from '@angular/forms';
 
 import { Subject } from 'rxjs';
@@ -30,6 +31,27 @@ import { isEmpty } from 'lodash';
 import { Store } from '../../../../../services/store.service';
 import { WarehouseRouter } from '@modules/client.common.angular2/routers/warehouse-router.service';
 import { first } from 'rxjs/operators';
+
+/**
+ * A coordinate must hold a number: `Validators.required` alone accepts a
+ * string of spaces, which `Number()` turns into 0 (a valid point, [0, 0]).
+ * Numeric strings (what ion-input hands over) and an intentional 0 stay valid.
+ */
+export function numericCoordinate(
+	control: AbstractControl,
+): ValidationErrors | null {
+	const value = control.value;
+
+	if (typeof value === 'number') {
+		return Number.isFinite(value) ? null : { numeric: true };
+	}
+
+	if (typeof value === 'string' && value.trim() !== '') {
+		return Number.isFinite(Number(value)) ? null : { numeric: true };
+	}
+
+	return { numeric: true };
+}
 
 @Component({
 	standalone: false,
@@ -117,8 +139,8 @@ export class LocationFormComponent implements OnDestroy, OnInit, OnChanges {
 			city: ['', Validators.required],
 			street: ['', Validators.required],
 			house: ['', Validators.required],
-			lat: ['', Validators.required],
-			lng: ['', Validators.required],
+			lat: ['', [Validators.required, numericCoordinate]],
+			lng: ['', [Validators.required, numericCoordinate]],
 			country: ['', Validators.required],
 			postcode: [''],
 			// apartment: ['']
