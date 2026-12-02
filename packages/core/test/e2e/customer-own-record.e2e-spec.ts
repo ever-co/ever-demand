@@ -103,6 +103,13 @@ describe('customer data: the customer or an admin only', () => {
 	/** The stored customer, read as an admin. */
 	const record = (id: string) => firstOf(asAdmin, 'user', 'get', id);
 
+	/**
+	 * The customer's email now: the tests change it (`Customer.email` is the
+	 * one it registered with), so a later login or lookup must read it back.
+	 */
+	const currentEmail = async (customer: Customer): Promise<string> =>
+		(await record(customer.id)).email;
+
 	/** The socket.io operations on a customer, called by `client` for the customer `id`. */
 	const socketOps = (client: PyroClient, id: string) => ({
 		'user.get': async () =>
@@ -170,8 +177,8 @@ describe('customer data: the customer or an admin only', () => {
 			}
 
 			const after = await record(A.id);
-			expect(after.email).toBe(A.email);
-			expect(after.apartment).toBe('1');
+			expect(after.email).toBe(before.email);
+			expect(after.apartment).toBe(before.apartment);
 			expect(after.geoLocation).toEqual(before.geoLocation);
 			expect(after.stripeCustomerId ?? null).toBeNull();
 		});
@@ -218,7 +225,12 @@ describe('customer data: the customer or an admin only', () => {
 		});
 
 		it('keeps registration, login and the existence checks open to a socket without a login', async () => {
-			const login = await shop.call('user-auth', 'login', B.email, 'customer-password');
+			const login = await shop.call(
+				'user-auth',
+				'login',
+				await currentEmail(B),
+				'customer-password',
+			);
 			expect(login.user._id).toBe(B.id);
 			expect(login.token.split('.')).toHaveLength(3);
 
@@ -243,7 +255,7 @@ describe('customer data: the customer or an admin only', () => {
 			).toBe('refused');
 
 			// the email may have changed in the tests above: ask the record
-			const email = (await record(A.id)).email;
+			const email = await currentEmail(A);
 
 			// a customer login changes its own password only ...
 			const password = { current: 'customer-password', new: 'changed-by-bob' };
@@ -368,13 +380,16 @@ describe('customer data: the customer or an admin only', () => {
 			);
 			expect(registered.registerUserWithToken.token.split('.')).toHaveLength(3);
 
+			// an admin changed B's email in the tests above
+			const emailOfB = await currentEmail(B);
+
 			const open = await gqlData(
 				`query Q($email: String!) {
 					isUserEmailExists(email: $email)
 					getAllActiveStores(fullProducts: false) { id }
 					products { id }
 				}`,
-				{ email: B.email },
+				{ email: emailOfB },
 				ANONYMOUS,
 			);
 			expect(open.isUserEmailExists).toBe(true);
@@ -384,7 +399,7 @@ describe('customer data: the customer or an admin only', () => {
 				`mutation L($email: String!) {
 					userLogin(email: $email, password: "customer-password") { token user { id } }
 				}`,
-				{ email: B.email },
+				{ email: emailOfB },
 				ANONYMOUS,
 			);
 			expect(login.userLogin.user.id).toBe(B.id);
