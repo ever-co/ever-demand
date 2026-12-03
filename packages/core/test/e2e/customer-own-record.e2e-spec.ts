@@ -338,6 +338,230 @@ describe('customer data: the customer or an admin only', () => {
 		});
 	});
 
+	/**
+	 * T-3096: the store-scoped customer lists take a store id; a store login
+	 * passes its own id only. Another store of the tenant gets the answer for a
+	 * store that is not there (so the two cannot be told apart); admins any store.
+	 */
+	describe('store-scoped customer lists', () => {
+		const NO_STORE = /Store with id '[^']*' does not exists!/;
+		const missingStore = '0'.repeat(24);
+
+		let asS1: PyroClient;
+		let asS2: PyroClient;
+		let s1Token: string;
+		let s2Token: string;
+		let s2Id: string;
+
+		const login = async (username: string) =>
+			(
+				await gqlData(
+					`mutation L($u: String!) { warehouseLogin(username: $u, password: "store-password") { token } }`,
+					{ u: username },
+					ANONYMOUS,
+				)
+			).warehouseLogin.token as string;
+
+		beforeAll(async () => {
+			const s2 = await createWarehouse();
+			s2Id = s2.id;
+			s1Token = await login(storeUsername);
+			s2Token = await login(s2.username);
+			asS1 = new PyroClient({ token: s1Token });
+			asS2 = new PyroClient({ token: s2Token });
+		});
+
+		afterAll(() => {
+			asS1?.close();
+			asS2?.close();
+		});
+
+		/** The observable listeners among the store reads; the others are calls. */
+		const OBSERVABLE = ['warehouse-users.get', 'warehouse-orders.get', 'warehouse-carriers.get'];
+
+		/** The error text of a refused socket call or observable (`router.method`), else 'answered'. */
+		async function storeSocketAnswer(
+			client: PyroClient,
+			name: string,
+			storeId: string,
+		): Promise<string> {
+			const [router, method] = name.split('.');
+
+			if (!OBSERVABLE.includes(name)) {
+				try {
+					await client.call(router, method, storeId);
+					return 'answered';
+				} catch (err: any) {
+					return String(err?.message);
+				}
+			}
+
+			const subscription = await client.observe(router, method, storeId);
+
+			try {
+				for (let waited = 0; waited < 5000; waited += 50) {
+					if (subscription.errors.length > 0) {
+						return String(subscription.errors[0].message);
+					}
+
+					if (subscription.values.length > 0) {
+						return 'answered';
+					}
+
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+
+				return 'answered';
+			} finally {
+				subscription.unsubscribe();
+			}
+		}
+
+		/** warehouse-users.get / getPromise (the customer lists) */
+		const socketAnswer = (client: PyroClient, method: 'get' | 'getPromise', storeId: string) =>
+			storeSocketAnswer(client, `warehouse-users.${method}`, storeId);
+
+		const gqlAnswer = async (query: string, storeId: string, token: string) =>
+			(await gql(query, { id: storeId }, token)).errors?.[0]?.message ?? 'answered';
+
+		const listQuery = `query C($id: String!) { getStoreCustomers(storeId: $id) { id } }`;
+		const countQuery = `query C($id: String!) { countStoreCustomers(storeId: $id) }`;
+
+		it("refuses S2's login on S1's customers, by every operation, as for a missing store", async () => {
+			for (const method of ['get', 'getPromise'] as const) {
+				expect([method, await socketAnswer(asS2, method, warehouseId)]).toEqual([
+					method,
+					expect.stringMatching(NO_STORE),
+				]);
+				// the answer for a store that is not there has the same form
+				expect([method, await socketAnswer(asS2, method, missingStore)]).toEqual([
+					method,
+					expect.stringMatching(NO_STORE),
+				]);
+			}
+
+			for (const query of [listQuery, countQuery]) {
+				const foreign = await gql(query, { id: warehouseId }, s2Token);
+				expect([query, foreign.errors?.[0]?.message]).toEqual([
+					query,
+					expect.stringMatching(NO_STORE),
+				]);
+				expect(JSON.stringify(foreign.data ?? {})).not.toContain(A.id);
+			}
+		});
+
+		it("lets S1's login reach its own store's customers, and an admin any store", async () => {
+			// the store itself is found: no 'does not exists' answer, and a count of its customer
+			for (const method of ['get', 'getPromise'] as const) {
+				expect(await socketAnswer(asS1, method, warehouseId)).not.toMatch(NO_STORE);
+				expect(await socketAnswer(asAdmin, method, warehouseId)).not.toMatch(NO_STORE);
+				expect(await socketAnswer(asAdmin, method, s2Id)).not.toMatch(NO_STORE);
+			}
+
+			for (const query of [listQuery, countQuery]) {
+				expect(await gqlAnswer(query, warehouseId, s1Token)).not.toMatch(NO_STORE);
+				expect(await gqlAnswer(query, warehouseId, adminToken)).not.toMatch(NO_STORE);
+				expect(await gqlAnswer(query, s2Id, adminToken)).not.toMatch(NO_STORE);
+			}
+
+			// A ordered at S1 only
+			const count = await gqlData(countQuery, { id: warehouseId }, s1Token);
+			expect(count.countStoreCustomers).toBeGreaterThanOrEqual(1);
+			const none = await gqlData(countQuery, { id: s2Id }, s2Token);
+			expect(none.countStoreCustomers).toBe(0);
+		});
+
+		it('keeps customer logins and a socket or request without a login out', async () => {
+			for (const client of [asA, shop]) {
+				expect(await socketAnswer(client, 'getPromise', warehouseId)).toMatch(REFUSED);
+			}
+
+			for (const token of [A.token, ANONYMOUS]) {
+				expect((await gql(listQuery, { id: warehouseId }, token)).errors?.[0]?.message).toMatch(
+					REFUSED,
+				);
+			}
+		});
+
+		/**
+		 * The other store reads that take a store id list the store's orders
+		 * (with their customer), customers or carriers, or count them: the same
+		 * rule (the merchant app's customers page is getOrderedUsersInfo).
+		 */
+		const storeQueries: Record<string, string> = {
+			getOrderedUsersInfo: `query C($id: String!) { getOrderedUsersInfo(storeId: $id) { user { id } } }`,
+			getStoreOrders: `query C($id: String!) { getStoreOrders(storeId: $id) { id user { id } } }`,
+			getStoreOrdersTableData: `query C($id: String!) { getStoreOrdersTableData(storeId: $id, pagingOptions: { skip: 0, limit: 10 }) { orders { id user { id } } page } }`,
+			getOrdersInDelivery: `query C($id: String!) { getOrdersInDelivery(storeId: $id) { id } }`,
+			getCountOfStoreOrders: `query C($id: String!) { getCountOfStoreOrders(storeId: $id, status: "all") }`,
+			getCompletedOrdersInfo: `query C($id: String!) { getCompletedOrdersInfo(storeId: $id) { totalOrders } }`,
+			getNextOrderNumber: `query C($id: String!) { getNextOrderNumber(storeId: $id) }`,
+			getStoreCarriers: `query C($id: String!) { getStoreCarriers(storeId: $id) { id } }`,
+			orders: `query C($id: String!) { orders(findInput: { warehouse: $id, warehouseStatus: 0, carrierStatus: 0 }) { id user { id } } }`,
+		};
+
+		const storeSocketOps = [
+			'order.getOrderedUsersInfo',
+			'order.getOrdersInDelivery',
+			'order.getStoreOrdersChartTotalOrders',
+			'warehouse-orders.get',
+			'warehouse-carriers.get',
+		];
+
+		it("refuses S2's login on S1's orders, customers and carriers by the other store reads, as for a missing store", async () => {
+			for (const [name, query] of Object.entries(storeQueries)) {
+				for (const id of [warehouseId, missingStore]) {
+					const res = await gql(query, { id }, s2Token);
+					expect([name, res.errors?.[0]?.message]).toEqual([
+						name,
+						expect.stringMatching(NO_STORE),
+					]);
+					expect(JSON.stringify(res.data ?? {})).not.toContain(A.id);
+				}
+			}
+
+			// every order of the tenant, without a store filter
+			const all = await gql(`{ orders { id user { id } } }`, {}, s2Token);
+			expect(all.errors?.[0]?.message).toMatch(NO_STORE);
+			expect(JSON.stringify(all.data ?? {})).not.toContain(A.id);
+
+			for (const name of storeSocketOps) {
+				for (const id of [warehouseId, missingStore]) {
+					expect([name, await storeSocketAnswer(asS2, name, id)]).toEqual([
+						name,
+						expect.stringMatching(NO_STORE),
+					]);
+				}
+			}
+		});
+
+		it("lets S1's login and an admin read S1 by the other store reads, with S1's customer", async () => {
+			for (const [name, query] of Object.entries(storeQueries)) {
+				for (const token of [s1Token, adminToken]) {
+					expect([name, await gqlAnswer(query, warehouseId, token)]).toEqual([
+						name,
+						'answered',
+					]);
+				}
+			}
+
+			for (const name of storeSocketOps) {
+				for (const client of [asS1, asAdmin]) {
+					expect([name, await storeSocketAnswer(client, name, warehouseId)]).toEqual([
+						name,
+						'answered',
+					]);
+				}
+			}
+
+			// A ordered at S1: S1's customers page lists A, and S1's orders carry A
+			const info = await gqlData(storeQueries.getOrderedUsersInfo, { id: warehouseId }, s1Token);
+			expect(info.getOrderedUsersInfo.map((i) => i.user.id)).toContain(A.id);
+			const orders = await gqlData(storeQueries.getStoreOrders, { id: warehouseId }, s1Token);
+			expect(orders.getStoreOrders.map((o) => o.user.id)).toContain(A.id);
+		});
+	});
+
 	describe('GraphQL', () => {
 		const readUser = `query U($id: String!) { user(id: $id) { id email } }`;
 		const readOrders = `query O($id: String!) { getOrders(userId: $id) { id } }`;

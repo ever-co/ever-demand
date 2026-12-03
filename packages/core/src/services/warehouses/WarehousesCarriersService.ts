@@ -1,6 +1,6 @@
 import { inject, injectable, LazyServiceIdentifier } from 'inversify';
 import Carrier from '@modules/server.common/entities/Carrier';
-import { of, Observable } from 'rxjs';
+import { of, Observable, throwError } from 'rxjs';
 import { CarriersService } from '../carriers';
 import { WarehousesService } from './WarehousesService';
 import Warehouse from '@modules/server.common/entities/Warehouse';
@@ -17,6 +17,7 @@ import IWarehouseCarriersRouter from '@modules/server.common/routers/IWarehouseC
 import { env } from '../../env';
 import { AuthService, AuthServiceFactory } from '../auth';
 import { isObjectIdHexString } from '../../helpers/objectIds';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 
 class NoWarehouseRestrictedCarriersError extends Error {
 	constructor() {
@@ -59,6 +60,14 @@ export class WarehousesCarriersService implements IWarehouseCarriersRouter {
 	 */
 	@observableListener()
 	get(warehouseId: Warehouse['id']): Observable<Carrier[] | null> {
+		// a store login lists its own store's carriers only (T-3096); checked
+		// now, in the context of the call
+		try {
+			assertOwnStore(warehouseId);
+		} catch (error) {
+			return throwError(() => error);
+		}
+
 		return this.warehousesService.get(warehouseId).pipe(
 			map((warehouse) => {
 				if (!warehouse.hasRestrictedCarriers) {

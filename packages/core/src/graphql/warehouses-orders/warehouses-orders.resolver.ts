@@ -12,6 +12,7 @@ import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseSta
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { ObjectId } from 'mongodb';
 import { isObjectIdHexString } from '../../helpers/objectIds';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 
 export type OrdersFilterModes =
 	| 'ready'
@@ -46,6 +47,9 @@ export class WarehouseOrdersResolver {
 
 	@Query()
 	async getNextOrderNumber(_, { storeId }: { storeId: string }) {
+		// a store login reads its own store only (T-3096)
+		assertOwnStore(storeId);
+
 		return this._warehousesOrdersService.getNextOrderNumber(storeId);
 	}
 	@Query()
@@ -89,6 +93,9 @@ export class WarehouseOrdersResolver {
 		_,
 		{ storeId, status }: { storeId: string; status: OrdersFilterModes }
 	) {
+		// a store login counts its own store's orders only (T-3096)
+		assertOwnStore(storeId);
+
 		const findObj = getStoreOrdersFingObj(storeId, status);
 
 		return this._ordersService.Model.find(findObj).countDocuments().exec();

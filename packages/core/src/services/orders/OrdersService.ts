@@ -40,6 +40,7 @@ import {
 	takeWhile,
 } from 'rxjs/operators';
 import { carrierLoginTakesNoNewOrders } from '../carriers/carrierTakesNoNewOrders';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 import { v1 as uuid } from 'uuid';
 import OrderProduct from '@modules/server.common/entities/OrderProduct';
 import { IOrderProductCreateObject } from '@modules/server.common/interfaces/IOrderProduct';
@@ -1881,6 +1882,9 @@ export class OrdersService extends DBService<Order>
 
 	@asyncListener()
 	async getStoreOrdersChartTotalOrders(storeId: string): Promise<any> {
+		// a store login reads its own store only (T-3096)
+		assertOwnStore(storeId);
+
 		const ordersRaw = await this.Model.find({
 			warehouse: storeId,
 			isDeleted: { $eq: false },
@@ -1986,6 +1990,9 @@ export class OrdersService extends DBService<Order>
 
 	@asyncListener()
 	async getOrderedUsersInfo(storeId: string): Promise<any> {
+		// a store login reads its own store only (T-3096)
+		assertOwnStore(storeId);
+
 		const orders = await this.Model.find({
 			isDeleted: { $eq: false },
 			warehouse: { $eq: storeId },
@@ -2084,6 +2091,9 @@ export class OrdersService extends DBService<Order>
 
 	@asyncListener()
 	async getOrdersInDelivery(storeId: string): Promise<Order[]> {
+		// a store login reads its own store only (T-3096)
+		assertOwnStore(storeId);
+
 		const order = await this.Model.find({
 			isDeleted: false,
 			isCancelled: false,

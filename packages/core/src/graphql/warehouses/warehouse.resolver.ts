@@ -22,6 +22,7 @@ import User from '@modules/server.common/entities/User';
 import Utils from '@modules/server.common/utils';
 import GeoLocation from '@modules/server.common/entities/GeoLocation';
 import { escapeRegExp } from 'lodash';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 
 @Resolver('Warehouse')
 export class WarehouseResolver {
@@ -71,6 +72,9 @@ export class WarehouseResolver {
 
 	@Query()
 	async countStoreCustomers(_, { storeId }: { storeId: string }) {
+		// a store login counts its own store's customers only (T-3096)
+		assertOwnStore(storeId);
+
 		const storeOrders = await this._warehousesOrdersService
 			.get(storeId)
 			.pipe(first())
@@ -196,6 +200,9 @@ export class WarehouseResolver {
 		_,
 		{ storeId }: { storeId: string }
 	): Promise<User[]> {
+		// a store login lists its own store's customers only (T-3096)
+		assertOwnStore(storeId);
+
 		return this._warehousesUsersService.getPromise(storeId);
 	}
 

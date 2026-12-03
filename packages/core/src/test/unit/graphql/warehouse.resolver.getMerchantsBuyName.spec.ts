@@ -16,6 +16,10 @@ jest.mock('../../../services/geo-locations', () => ({
 	GeoLocationsWarehousesService: class {},
 }));
 
+jest.mock('../../../helpers/storeCustomer', () => ({
+	assertOwnStore: () => undefined,
+}));
+
 import { WarehouseResolver } from '../../../graphql/warehouses/warehouse.resolver';
 
 describe('WarehouseResolver.getMerchantsBuyName search text', () => {

@@ -29,6 +29,14 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * ties the login to THAT order (helpers/orderAccess.ts): its customer, its
  * store, its assigned carrier (reads), an admin. Same answer for an order that
  * is not there.
+ *
+ * Store-scoped lists (T-3096): `warehouse-users.get` / `getPromise`,
+ * `warehouse-orders.get`, `warehouse-carriers.get` and the store reads of
+ * `order` (`getOrderedUsersInfo`, `getOrdersInDelivery`,
+ * `getStoreOrdersChartTotalOrders`) take any store login in the table, and
+ * the listener ties the store id to the login (`assertOwnStore`,
+ * helpers/storeCustomer.ts): a store login gets its own store only, and the
+ * answer for a store that is not there otherwise; admins any store.
  */
 export type SocketAccess = GraphQLAccess;
 
@@ -192,6 +200,7 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'order.addProducts': ownStoreOrder,
 	'order.decreaseOrderProducts': ownStoreOrder,
 	'order.paid': store,
+	// the store reads below: the login's own store only (OrdersService, T-3096)
 	'order.getStoreOrdersChartTotalOrders': store,
 	'order.getOrdersChartTotalOrders': admin,
 	'order.getDashboardCompletedOrdersToday': admin,
@@ -237,8 +246,10 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'user.getHelp': 'public',
 
 	// stores
+	// the login's own store only (WarehousesCarriersService, T-3096)
 	'warehouse-carriers.get': store,
 	'warehouse-carriers.updatePassword': store,
+	// the login's own store only (WarehousesOrdersService, T-3096)
 	'warehouse-orders.get': store,
 	// the customer orders for itself, a store at its own store for its
 	// customers (assertMayCreateOrder); the others by the order's customer or store
@@ -274,6 +285,7 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'warehouse.updateGeoLocation': store,
 	'warehouse.updateAvailability': store,
 	'warehouse.save': store,
+	// the store id is the login's own store (WarehousesUsersService, T-3096)
 	'warehouse-users.get': store,
 	'warehouse-users.getPromise': store,
 };

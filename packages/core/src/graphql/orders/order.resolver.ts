@@ -20,6 +20,7 @@ import { FakeOrdersService } from '../../services/fake-data/FakeOrdersService';
 import { firstValueFrom } from 'rxjs';
 import { UseGuards } from '@nestjs/common';
 import { FakeDataGuard } from '../../auth/guards/fake-data.guard';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 
 @Resolver('Order')
 export class OrderResolver {
@@ -598,6 +599,10 @@ export class OrderResolver {
 
 	@Query()
 	async getCompletedOrdersInfo(_context, { storeId }: { storeId: string }) {
+		// a store login reads its own store only, never every store's totals
+		// (no storeId); admins any store or all (T-3096)
+		assertOwnStore(storeId);
+
 		const orders = await this._ordersService.getDashboardCompletedOrders(
 			storeId
 		);
@@ -631,6 +636,10 @@ export class OrderResolver {
 
 	@Query('orders')
 	async getOrders(_context, { findInput }): Promise<Order[]> {
+		// a store login lists its own store's orders only: it must filter on
+		// its own store (T-3096)
+		assertOwnStore(findInput?.warehouse);
+
 		return this._ordersService.find({
 			...findInput,
 			isDeleted: { $eq: false },

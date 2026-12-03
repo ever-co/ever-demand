@@ -8,6 +8,7 @@ jest.mock('@pyro/db-server/model', () => ({
 import { TenantContext } from '../tenant/tenant-context';
 import type { TenantCtx } from '../tenant/tenant-context';
 import {
+	assertOwnStore,
 	assertStoreCustomer,
 	assertStoreMayOrderFor,
 	storeCustomerIds,
@@ -79,6 +80,47 @@ describe('assertStoreCustomer / storeOfLogin', () => {
 
 	it('names the store of a store login', () => {
 		expect(as(store, () => storeOfLogin())).toBe('storeA');
+	});
+});
+
+/** A store login passes its own store id only to the store-scoped customer lists (T-3096). */
+describe('assertOwnStore', () => {
+	const t = '0000000000000000000000aa';
+	const as = <R>(actor: TenantCtx['actor'], fn: () => R) =>
+		TenantContext.run({ tenantId: t, actor }, fn);
+	const store = { id: 'storeA', role: 'warehouse' } as const;
+
+	it('lets a store login pass its own store id', () => {
+		expect(() => as(store, () => assertOwnStore('storeA'))).not.toThrow();
+	});
+
+	it("refuses a store login on another store's id, with the answer for a missing store", () => {
+		expect(() => as(store, () => assertOwnStore('storeB'))).toThrow(
+			"Store with id 'storeB' does not exists!",
+		);
+	});
+
+	it('refuses a store login on a missing id or an id that is not a plain string', () => {
+		for (const id of [undefined, null, ['storeA'], { $ne: null }, 5, '']) {
+			expect(() => as(store, () => assertOwnStore(id))).toThrow(
+				/does not exists/,
+			);
+		}
+	});
+
+	it('leaves admins, customers, carriers and the server alone', () => {
+		for (const actor of [
+			{ id: 'a', role: 'admin', tenantRole: 'staff' },
+			{ id: 'c1', role: 'user' },
+			{ id: 'c', role: 'carrier' },
+			undefined,
+		] as TenantCtx['actor'][]) {
+			expect(() =>
+				as(actor, () => assertOwnStore('storeB')),
+			).not.toThrow();
+		}
+
+		expect(() => assertOwnStore('storeB')).not.toThrow();
 	});
 });
 
