@@ -86,8 +86,9 @@ describe('socket.io pyro routers: registration and order flow', () => {
 		await expect(pyro.call('user-auth', 'login', user.email, 'wrong')).resolves.toBeNull();
 	});
 
-	it('reads the customer (user.get observable)', async () => {
-		const subscription = await pyro.observe('user', 'get', user._id);
+	it('reads the customer (user.get observable, the admin app)', async () => {
+		// customer records are for the customer and admins (customer-own-record.e2e-spec.ts)
+		const subscription = await staff.observe('user', 'get', user._id);
 		const current = await subscription.next();
 		subscription.unsubscribe();
 
@@ -183,7 +184,7 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	});
 
 	it('lists the order of the customer (user-orders.get)', async () => {
-		const subscription = await pyro.observe('user-orders', 'get', user._id);
+		const subscription = await staff.observe('user-orders', 'get', user._id);
 		const orders = await subscription.next((list) => Array.isArray(list) && list.length > 0);
 		subscription.unsubscribe();
 

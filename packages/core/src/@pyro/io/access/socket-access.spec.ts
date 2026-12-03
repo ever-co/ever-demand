@@ -639,6 +639,144 @@ describe("carrier record writes: a carrier's own record only (T-2996)", () => {
 	});
 });
 
+describe("customer records: the customer's own record only (T-3084)", () => {
+	const t = '0000000000000000000000aa';
+	const customerA = {
+		tenantId: t,
+		actor: { id: 'customerA', role: 'user' as const },
+	};
+	const staff = {
+		tenantId: t,
+		actor: {
+			id: 'a',
+			role: 'admin' as const,
+			tenantRole: 'staff' as const,
+		},
+	};
+	const store = {
+		tenantId: t,
+		actor: { id: 'storeA', role: 'warehouse' as const },
+	};
+	const carrier = {
+		tenantId: t,
+		actor: { id: 'carrierA', role: 'carrier' as const },
+	};
+	const anonymous = { tenantId: t };
+
+	/** the customer's own data: the customer and admins only */
+	const ownOnly = [
+		'user.get',
+		'user.getCards',
+		'user.addPaymentMethod',
+		'user.updateEmail',
+		'user.updateGeoLocation',
+		'user-auth.addRegistrationInfo',
+	];
+	/** the merchant app edits a customer and lists its orders */
+	const withStores = ['user.updateUser', 'user-orders.get'];
+	const customerOps = [...ownOnly, ...withStores];
+
+	it('limits a customer login to the customer id in the first argument', () => {
+		for (const key of customerOps) {
+			const access = SOCKET_ACCESS[key];
+
+			expect([key, isAllowed(access, customerA, ['customerA', 'x'])]).toEqual(
+				[key, true],
+			);
+			expect([key, isAllowed(access, customerA, ['customerB', 'x'])]).toEqual(
+				[key, false],
+			);
+			// no customer id, or one that is not a plain id
+			expect([key, isAllowed(access, customerA)]).toEqual([key, false]);
+			expect([
+				key,
+				isAllowed(access, customerA, [['customerA'], 'x']),
+			]).toEqual([key, false]);
+		}
+	});
+
+	it('lets admins (any tenant role) work on every customer of their tenant', () => {
+		for (const key of customerOps) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], staff, ['customerB', 'x']),
+			]).toEqual([key, true]);
+		}
+	});
+
+	it('refuses an anonymous socket and a carrier login on every customer operation', () => {
+		for (const key of customerOps) {
+			for (const ctx of [anonymous, carrier]) {
+				expect([
+					key,
+					isAllowed(SOCKET_ACCESS[key], ctx, ['customerA', 'x']),
+				]).toEqual([key, false]);
+			}
+		}
+	});
+
+	it("keeps a customer's cards, email, address and registration info from store logins", () => {
+		for (const key of ownOnly) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], store, ['customerA', 'x']),
+			]).toEqual([key, false]);
+		}
+
+		for (const key of withStores) {
+			expect([
+				key,
+				isAllowed(SOCKET_ACCESS[key], store, ['customerA', 'x']),
+			]).toEqual([key, true]);
+		}
+	});
+
+	it('keeps registration, login, the existence checks and the static pages open', () => {
+		for (const key of [
+			'user-auth.register',
+			'user-auth.registerWithToken',
+			'user-auth.login',
+			'user-auth.getRegistrationsSettings',
+			// needs the current password; UsersAuthService checks a customer login
+			'user-auth.updatePassword',
+			'user-products.getPlaceholder',
+			'user.getAboutUs',
+			'user.getTermsOfUse',
+			'user.getPrivacy',
+			'user.getHelp',
+		]) {
+			expect([key, isAllowed(SOCKET_ACCESS[key], anonymous)]).toEqual([
+				key,
+				true,
+			]);
+		}
+	});
+
+	it('reads the customer id from the first argument of each listener', () => {
+		const services = path.join(__dirname, '..', '..', '..', 'services', 'users');
+		const files: Record<string, string> = {
+			user: 'UsersService.ts',
+			'user-orders': 'UsersOrdersService.ts',
+			'user-auth': 'UsersAuthService.ts',
+		};
+
+		for (const key of customerOps) {
+			const [router, method] = key.split('.');
+			const source = fs.readFileSync(
+				path.join(services, files[router]),
+				'utf8',
+			);
+			const firstParam = new RegExp(
+				`@(?:asyncListener|observableListener)\\(\\)\\s*(?:async\\s+)?${method}\\s*\\(\\s*(\\w+)\\s*:`,
+			).exec(source)?.[1];
+
+			expect([key, ['id', 'userId', 'customerId'].includes(firstParam!)]).toEqual(
+				[key, true],
+			);
+		}
+	});
+});
+
 describe('invite.create', () => {
 	const tenantCtx = { tenantId: '0000000000000000000000aa' };
 	const adminCtx = {

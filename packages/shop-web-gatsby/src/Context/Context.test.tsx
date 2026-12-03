@@ -84,8 +84,20 @@ describe('Provider', () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith('/login'));
 	});
 
-	it('lets a signed-up customer stay and provides the location', async () => {
+	it('sends a customer saved without a login token (before T-3080) to the sign-up', async () => {
 		localStorage.setItem('user', JSON.stringify({ id: 'u1' }));
+
+		render(
+			<Provider>
+				<Probe />
+			</Provider>,
+		);
+
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith('/login'));
+	});
+
+	it('lets a signed-up customer stay and provides the location', async () => {
+		localStorage.setItem('user', JSON.stringify({ id: 'u1', token: 'jwt' }));
 
 		render(
 			<Provider>

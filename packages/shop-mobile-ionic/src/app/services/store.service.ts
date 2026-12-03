@@ -313,12 +313,18 @@ export class Store {
 	async isLogged() {
 		const userId = this.userId;
 
-		if (userId) {
+		// a session from before customers got a login token (a stored id and no
+		// token): the server refuses every call on it, so register again
+		if (userId && !this.token) {
+			this.userId = null;
+		} else if (userId) {
 			try {
 				await this.userRouter.get(userId).pipe(first()).toPromise();
 				return true;
 			} catch (error) {
+				// an id the server does not know: its token goes with it
 				this.userId = null;
+				this.token = null;
 			}
 		}
 

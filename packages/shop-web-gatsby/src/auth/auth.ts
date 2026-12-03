@@ -60,7 +60,14 @@ export const setlocale = (locale: string): string => {
 	return locale;
 };
 
-export const isLoggedIn = () => !!getUser().id;
+/**
+ * A signed-up customer of this shop: its id and its login token. Customer data needs the token
+ * (T-3084), so a customer saved before the shops got one (an id only) signs up again.
+ */
+export const isLoggedIn = () => {
+	const { id, token } = getUser();
+	return !!id && !!token;
+};
 
 export const logout = (callback: () => void) => {
 	setUser({});

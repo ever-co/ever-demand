@@ -8,8 +8,9 @@ import type { ActorRole, TenantCtx } from '../../tenant/tenant-context';
  *
  * - `platform`: needs no tenant (tenant signup, logins by a username that is
  *   unique across tenants, tenant lookup).
- * - `public`: anyone, inside the tenant of the request (storefront reads and
- *   customer self-service of the shop apps).
+ * - `public`: anyone, inside the tenant of the request (storefront reads,
+ *   registration and login of the shop apps). A customer's own data is not
+ *   public: it takes the customer's login token or an admin's (`ownRecord`).
  * - roles: a login token of the tenant with one of these roles; for admins,
  *   optionally only some tenant roles. A platform super-admin counts as an
  *   owner of whatever tenant they act in. Optionally, logins of some roles
@@ -86,6 +87,35 @@ const ownCarrier = { ...carrier, ownRecord: ownCarrierRecord };
  * carriers); a carrier login on its own record only
  */
 const staffAppsOwnCarrier = { ...staffApps, ownRecord: ownCarrierRecord };
+/**
+ * admins on every customer; a customer login (a shop's, from its registration
+ * or login) on its own record only, by the argument that holds its id
+ */
+const ownCustomerBy = (arg: string) => ({
+	roles: ['admin', 'user'] as ActorRole[],
+	ownRecord: { roles: ['user'] as ActorRole[], arg },
+});
+/** the customer id is the `id` argument */
+const ownCustomer = ownCustomerBy('id');
+/** the customer id is the `userId` argument */
+const ownCustomerByUserId = ownCustomerBy('userId');
+/** the customer id is the `customerId` argument */
+const ownCustomerByCustomerId = ownCustomerBy('customerId');
+/**
+ * reads an order by its id: the resolver refuses a customer login on the
+ * order of another customer (assertOwnCustomerOrder); staff as before
+ */
+const customerOrder = {
+	roles: ['admin', 'warehouse', 'carrier', 'user'] as ActorRole[],
+};
+/**
+ * creates an order for the customer in `createInput.userId`, which the
+ * guard cannot read: the service refuses a customer login on another
+ * customer (assertOwnCustomer in WarehousesOrdersService.create)
+ */
+const orderForCustomer = {
+	roles: ['admin', 'warehouse', 'user'] as ActorRole[],
+};
 
 export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	// tenants, signup and billing (tenant.types.graphql)
@@ -151,7 +181,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	generateActiveAndAvailableOrdersPerCarrier: admin,
 	generatePastOrdersPerCarrier: admin,
 	generateRandomOrdersCurrentStore: admin,
-	generateOrdersByCustomerId: 'public',
+	// demo orders for a customer: the customer itself (the shops' invite-by-code) or an admin
+	generateOrdersByCustomerId: ownCustomerByCustomerId,
 	addOrdersToTake: admin,
 	addTakenOrders: admin,
 
@@ -195,8 +226,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	removeInvitesRequestsByIds: admin,
 
 	// orders
-	getOrder: 'public',
-	createOrder: 'public',
+	getOrder: customerOrder,
+	createOrder: orderForCustomer,
 	payOrderWithStripe: 'public',
 	orders: store,
 	getCompletedOrdersInfo: store,
@@ -232,15 +263,20 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	removePromotionsByIds: store,
 
 	// customers
-	user: 'public',
-	getOrders: 'public',
+	// a customer's data: the customer (its login token, which the shops get at
+	// registration) and admins; the customer id is ObjectId-guessable (DESIGN.md §5.3)
+	user: ownCustomer,
+	getOrders: ownCustomerByUserId,
 	registerUser: 'public',
 	// also returns the login token of the customer it just created
 	registerUserWithToken: 'public',
-	updateUser: 'public',
+	updateUser: ownCustomer,
 	userLogin: 'public',
-	addUserRegistrationInfo: 'public',
-	updateUserEmail: 'public',
+	// adds an email and a password to a customer that has none
+	addUserRegistrationInfo: ownCustomer,
+	updateUserEmail: ownCustomerByUserId,
+	// open without a login (it needs the current password), but
+	// UsersAuthService refuses a customer login on another customer's password
 	updateUserPassword: 'public',
 	isUserExists: 'public',
 	isUserEmailExists: 'public',

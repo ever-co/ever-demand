@@ -34,6 +34,7 @@ import {
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
 import { forgetCachedAccount } from '../../tenant/tenant-resolver';
+import { assertStoreCustomer } from '../../helpers/storeCustomer';
 import { v1 as uuid } from 'uuid';
 import {
 	distinctUntilChanged,
@@ -279,6 +280,10 @@ export class UsersService
 		id: string,
 		userCreateObject: IUserCreateObject
 	): Promise<User> {
+		// a store login (the merchant app) edits the customers of its own
+		// store only (T-3084)
+		await assertStoreCustomer(id);
+
 		// A partial `geoLocation` is merged into the stored one (dotted `$set`
 		// paths), so fields the caller did not send keep their stored values.
 		const update = mergeGeoLocationUpdate(userCreateObject);

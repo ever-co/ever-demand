@@ -291,10 +291,11 @@ export async function seedStoreWithProduct(): Promise<SeededProduct> {
 }
 
 /** Registers a customer at the default location through GraphQL; returns the user id. */
-export async function registerCustomer(): Promise<string> {
-	const res = await gql<{ registerUser: { id: string } }>(
+export async function registerCustomer(): Promise<{ id: string; token: string }> {
+	// with the login token the shop keeps: customer data needs it (T-3084)
+	const res = await gql<{ registerUserWithToken: { token: string; user: { id: string } } }>(
 		`mutation Register($registerInput: UserRegisterInput!) {
-			registerUser(registerInput: $registerInput) { id }
+			registerUserWithToken(registerInput: $registerInput) { token user { id } }
 		}`,
 		{
 			registerInput: {
@@ -314,7 +315,8 @@ export async function registerCustomer(): Promise<string> {
 			},
 		}
 	);
-	return must(res, 'registerUser').registerUser.id;
+	const { token, user } = must(res, 'registerUserWithToken').registerUserWithToken;
+	return { id: user.id, token };
 }
 
 /** Removes the store and the product of `seedStoreWithProduct` (orders stay, as history). */

@@ -171,12 +171,21 @@ export class LoginByLocationComponent implements OnInit {
 	}
 
 	private async loadUserData() {
-		this.userId = await this.activatedRoute.params
+		const linkedId = await this.activatedRoute.params
 			.pipe(
 				map((p) => p.id),
 				first()
 			)
 			.toPromise();
+
+		// An id in the link grants nothing (ids are guessable): it is used only
+		// by the session that holds the login token of that customer. The
+		// social sign-in link has no token yet, so it registers a new customer.
+		this.userId =
+			linkedId && this.store.token && linkedId === this.store.userId
+				? linkedId
+				: undefined;
+
 		if (this.userId) {
 			this.InitUser = await this.userRouter
 				.get(this.userId)

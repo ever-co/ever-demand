@@ -203,6 +203,16 @@ const carrierOwnRecordOps = carrierRecordOps.filter(
 const storeOwnRecordOps = ['updateWarehousePassword'];
 /** a store login on its own store, by the `storeId` argument (T-3045) */
 const storeIdOwnRecordOps = ['removeUserOrders'];
+/** a customer login on its own record, by the argument that holds its id (T-3084) */
+const customerOwnRecordArgs: Record<string, string> = {
+	user: 'id',
+	updateUser: 'id',
+	addUserRegistrationInfo: 'id',
+	getOrders: 'userId',
+	updateUserEmail: 'userId',
+	generateOrdersByCustomerId: 'customerId',
+};
+const customerOwnRecordOps = Object.keys(customerOwnRecordArgs);
 
 describe("store product writes: a store's own store only (T-2963)", () => {
 	const t = '0000000000000000000000aa';
@@ -276,7 +286,13 @@ describe("store product writes: a store's own store only (T-2963)", () => {
 			([, access]) => typeof access === 'object' && access.ownRecord,
 		);
 		expect(own.map(([op]) => op).sort()).toEqual(
-			[...ops, ...carrierOwnRecordOps, ...storeOwnRecordOps, ...storeIdOwnRecordOps].sort(),
+			[
+				...ops,
+				...carrierOwnRecordOps,
+				...storeOwnRecordOps,
+				...storeIdOwnRecordOps,
+				...customerOwnRecordOps,
+			].sort(),
 		);
 
 		for (const [op, access] of own) {
