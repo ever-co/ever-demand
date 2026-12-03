@@ -98,6 +98,31 @@ describe('GRAPHQL_ACCESS', () => {
 
 		expect(isAllowed(GRAPHQL_ACCESS.tenantUsage, staff)).toBe(true);
 	});
+
+	it("keeps the customer counts of every store away from a store login, for the admin app only", () => {
+		const store: TenantCtx = {
+			tenantId: 't',
+			actor: { id: 'storeA', role: 'warehouse' },
+		};
+		const admin: TenantCtx = {
+			tenantId: 't',
+			actor: { id: 'a', role: 'admin', tenantRole: 'owner' },
+		};
+		const customer: TenantCtx = {
+			tenantId: 't',
+			actor: { id: 'u', role: 'user' },
+		};
+
+		for (const op of [
+			'getCountExistingCustomers',
+			'getCountExistingCustomersToday',
+		]) {
+			expect(isAllowed(GRAPHQL_ACCESS[op], store)).toBe(false);
+			expect(isAllowed(GRAPHQL_ACCESS[op], customer)).toBe(false);
+			expect(isAllowed(GRAPHQL_ACCESS[op], { tenantId: 't' })).toBe(false);
+			expect(isAllowed(GRAPHQL_ACCESS[op], admin)).toBe(true);
+		}
+	});
 });
 
 describe('isAllowed', () => {

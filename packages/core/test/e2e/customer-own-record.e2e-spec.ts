@@ -1,6 +1,7 @@
 import {
 	addProductToWarehouse,
 	ANONYMOUS,
+	createCarrier,
 	createProduct,
 	createWarehouse,
 	defaultAdminToken,
@@ -451,24 +452,112 @@ describe('customer data: the customer or an admin only', () => {
 		});
 
 		it("lets S1's login reach its own store's customers, and an admin any store", async () => {
-			// the store itself is found: no 'does not exists' answer, and a count of its customer
+			// the list itself, not an error: A ordered at S1 only, nobody at S2
+			const socketList = (client: PyroClient, method: 'get' | 'getPromise', id: string) =>
+				method === 'get'
+					? firstOf(client, 'warehouse-users', 'get', id)
+					: client.call('warehouse-users', 'getPromise', id);
+			const ids = (users: { _id: string }[]) => users.map((u) => u._id);
+
 			for (const method of ['get', 'getPromise'] as const) {
-				expect(await socketAnswer(asS1, method, warehouseId)).not.toMatch(NO_STORE);
-				expect(await socketAnswer(asAdmin, method, warehouseId)).not.toMatch(NO_STORE);
-				expect(await socketAnswer(asAdmin, method, s2Id)).not.toMatch(NO_STORE);
+				for (const client of [asS1, asAdmin]) {
+					const users = await socketList(client, method, warehouseId);
+					expect([method, ids(users)]).toEqual([method, [A.id]]);
+					expect(users[0].firstName).toBe('alice');
+				}
+
+				expect([method, await socketList(asAdmin, method, s2Id)]).toEqual([method, []]);
 			}
 
-			for (const query of [listQuery, countQuery]) {
-				expect(await gqlAnswer(query, warehouseId, s1Token)).not.toMatch(NO_STORE);
-				expect(await gqlAnswer(query, warehouseId, adminToken)).not.toMatch(NO_STORE);
-				expect(await gqlAnswer(query, s2Id, adminToken)).not.toMatch(NO_STORE);
+			for (const token of [s1Token, adminToken]) {
+				const list = await gqlData(listQuery, { id: warehouseId }, token);
+				expect(list.getStoreCustomers.map((u) => u.id)).toEqual([A.id]);
+
+				// the admin store page: the `users` of the store
+				const store = await gqlData(
+					`query S($id: String!) { warehouse(id: $id) { users { id } } }`,
+					{ id: warehouseId },
+					token,
+				);
+				expect(store.warehouse.users.map((u) => u.id)).toEqual([A.id]);
 			}
+
+			expect(
+				(await gqlData(listQuery, { id: s2Id }, adminToken)).getStoreCustomers,
+			).toEqual([]);
+			expect(
+				(await gqlData(listQuery, { id: s2Id }, s2Token)).getStoreCustomers,
+			).toEqual([]);
 
 			// A ordered at S1 only
 			const count = await gqlData(countQuery, { id: warehouseId }, s1Token);
 			expect(count.countStoreCustomers).toBeGreaterThanOrEqual(1);
 			const none = await gqlData(countQuery, { id: s2Id }, s2Token);
 			expect(none.countStoreCustomers).toBe(0);
+		});
+
+		it("serves S1's orders in delivery with their ids (the merchant Track page), and keeps S2 out", async () => {
+			const carrier = await createCarrier();
+			const { carrierLogin } = await gqlData(
+				`mutation L($u: String!) { carrierLogin(username: $u, password: "carrier-password") { token } }`,
+				{ u: carrier.username },
+				ANONYMOUS,
+			);
+			const asCarrier = new PyroClient({ token: carrierLogin.token });
+			const query = `query C($id: String!) { getOrdersInDelivery(storeId: $id) { id _id user { id } } }`;
+
+			try {
+				// nothing is in delivery yet
+				expect(
+					(await gqlData(query, { id: warehouseId }, s1Token)).getOrdersInDelivery,
+				).toEqual([]);
+
+				// another order of A at S1 (orderOfA stays as it is for the other
+				// tests): the store packs it, the carrier takes it and picks it up
+				const { createOrder } = await gqlData(
+					`mutation O($input: OrderCreateInput!) { createOrder(createInput: $input) { id } }`,
+					{ input: { userId: A.id, warehouseId, products: [{ productId, count: 1 }] } },
+					adminToken,
+				);
+				const orderId = createOrder.id;
+
+				/** OrderWarehouseStatus.PackagingFinished / OrderCarrierStatus.CarrierPickedUpOrder */
+				await asAdmin.call('order', 'updateWarehouseStatus', orderId, 6);
+				await asCarrier.call('carrier-orders', 'selectedForDelivery', carrier.id, [orderId]);
+				await asCarrier.call('order', 'updateCarrierStatus', orderId, 2);
+
+				for (const token of [s1Token, adminToken]) {
+					const res = await gql(query, { id: warehouseId }, token);
+
+					expect(res.errors).toBeUndefined();
+					expect(res.data.getOrdersInDelivery).toEqual([
+						{ id: orderId, _id: orderId, user: { id: A.id } },
+					]);
+				}
+
+				const foreign = await gql(query, { id: warehouseId }, s2Token);
+				expect(foreign.errors?.[0]?.message).toMatch(NO_STORE);
+			} finally {
+				asCarrier.close();
+			}
+		});
+
+		it('keeps the customer counts of every store for the admin app', async () => {
+			for (const query of [
+				`{ getCountExistingCustomers { total } }`,
+				`{ getCountExistingCustomersToday { total } }`,
+			]) {
+				for (const token of [s1Token, s2Token, A.token, ANONYMOUS]) {
+					expect([query, (await gql(query, {}, token)).errors?.[0]?.message]).toEqual([
+						query,
+						expect.stringMatching(REFUSED),
+					]);
+				}
+
+				const res = await gql(query, {}, adminToken);
+				expect(res.errors).toBeUndefined();
+				expect(Object.values(res.data)[0]).toEqual({ total: expect.any(Number) });
+			}
 		});
 
 		it('keeps customer logins and a socket or request without a login out', async () => {
