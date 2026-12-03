@@ -31,7 +31,15 @@ import IOrderRouter, {
 } from '@modules/server.common/routers/IOrderRouter';
 import { asyncListener, observableListener, routerName } from '@pyro/io';
 import IService from '../IService';
-import { exhaustMap, first, switchMap, map } from 'rxjs/operators';
+import {
+	concatMap,
+	exhaustMap,
+	first,
+	switchMap,
+	map,
+	takeWhile,
+} from 'rxjs/operators';
+import { carrierLoginTakesNoNewOrders } from '../carriers/carrierTakesNoNewOrders';
 import { v1 as uuid } from 'uuid';
 import OrderProduct from '@modules/server.common/entities/OrderProduct';
 import { IOrderProductCreateObject } from '@modules/server.common/interfaces/IOrderProduct';
@@ -43,7 +51,7 @@ import Warehouse, {
 import OrderStatus from '@modules/server.common/enums/OrderStatus';
 import User from '@modules/server.common/entities/User';
 import { ProductsService } from '../../services/products';
-import { defer, Observable } from 'rxjs';
+import { defer, from, Observable } from 'rxjs';
 import {
 	assertOrderAccess,
 	ORDER_CUSTOMER_ONLY,
@@ -244,20 +252,90 @@ export class OrdersService extends DBService<Order>
 
 	/**
 	 * Follows an order. A customer, store or carrier login reads the orders
-	 * it takes part in only (its customer, its store, its assigned carrier);
+	 * it takes part in only (its customer, its store, its assigned carrier,
+	 * and for a carrier that takes new orders also an order offered for work,
+	 * i.e. without a carrier: the carrier app opens it before taking it);
 	 * admins and the server's own calls read any. An order that is not there
 	 * gets the answer of an order of somebody else (T-3089).
+	 *
+	 * The login is checked when the call starts and again on every later
+	 * emission, with the login of the call: a carrier that gave the order back
+	 * or lost it to another carrier gets nothing more, and the stream ends.
 	 */
 	@observableListener()
 	get(
 		id: Order['id'],
 		options: { populateWarehouse?: boolean; populateCarrier?: boolean } = {}
 	): Observable<Order> {
-		// checked once, when the call starts, with the login of the call: later
-		// emissions come from other calls' events
-		return defer(() => this._throwIfNotExists(id, ORDER_READERS)).pipe(
-			switchMap(() => this._follow(id, options))
+		// later emissions come from other calls' events, in their context
+		const caller = TenantContext.capture();
+
+		return defer(() =>
+			TenantContext.run(caller, () => this._throwIfNotReadable(id))
+		).pipe(
+			switchMap(() =>
+				this._follow(id, options).pipe(
+					concatMap((order) =>
+						from(
+							TenantContext.run(caller, async () => ({
+								order,
+								readable: await this._mayRead(order),
+							}))
+						)
+					),
+					takeWhile(({ readable }) => readable),
+					map(({ order }) => order)
+				)
+			)
 		);
+	}
+
+	/** Whether the login of the call may read the order (see `get`). */
+	private async _mayRead(order: Order | null): Promise<boolean> {
+		try {
+			await this._assertMayRead(order);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * Throws unless the login may read the order: see ORDER_READERS, and an
+	 * order without a carrier (offered for work) for a carrier login whose
+	 * carrier takes new orders (not blocked, inactive or deleted: the work
+	 * lists refuse it too, GeoLocationsOrdersService).
+	 */
+	private async _assertMayRead(order: Order | null): Promise<void> {
+		const actor = TenantContext.actor();
+
+		if (
+			actor?.role === 'carrier' &&
+			order != null &&
+			!order.isDeleted &&
+			!order.isCancelled &&
+			order.carrierId == null
+		) {
+			const carrier = await this.carriersService.getCurrent(actor.id);
+
+			if (!carrierLoginTakesNoNewOrders(carrier)) {
+				return;
+			}
+		}
+
+		assertOrderAccess(order, ORDER_READERS);
+	}
+
+	/** `_throwIfNotExists` for reads: the order must be readable for the login (see `get`). */
+	private async _throwIfNotReadable(orderId: string): Promise<void> {
+		const order = await super.get(orderId).pipe(first()).toPromise();
+		const exists = !!order && !order.isDeleted;
+
+		await this._assertMayRead(exists ? order : null);
+
+		if (!exists) {
+			throw Error(`Order with id '${orderId}' does not exists!`);
+		}
 	}
 
 	private _follow(

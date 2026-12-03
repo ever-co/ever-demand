@@ -101,7 +101,15 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 			throwIfNotExists: jest.fn(async () => undefined),
 		};
 		warehousesService = {
-			get: jest.fn(() => of({ id: 'storeS1', products: [] })),
+			// a store with 5 of the product p1
+			get: jest.fn(() =>
+				of({
+					id: 'storeS1',
+					products: [
+						{ productId: 'p1', price: 10, count: 5, product: { id: 'p1' } },
+					],
+				}),
+			),
 			throwIfNotExists: jest.fn(async () => undefined),
 		};
 		productsService = { throwIfNotExists: jest.fn(async () => undefined) };
@@ -109,26 +117,42 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 		service = new WarehousesOrdersService(
 			warehousesService as any,
 			productsService as any,
-			{ add: jest.fn(async () => []), decreaseSoldCount: jest.fn() } as any,
+			{
+				add: jest.fn(async () => []),
+				decreaseSoldCount: jest.fn(async () => undefined),
+				decreaseCount: jest.fn(async () => undefined),
+				increaseCount: jest.fn(async () => undefined),
+				increaseSoldCount: jest.fn(async () => undefined),
+			} as any,
 			ordersService as any,
 			usersService as any,
 		);
 		jest.spyOn(service, 'getNextOrderNumber').mockResolvedValue(1);
 	});
 
-	/** 'denied' by an access check, or 'allowed' (the call went on, whatever came of it) */
+	/**
+	 * 'done' when the call succeeded, `denied: <message>` when an access check
+	 * stopped it, else `failed: <message>`: another error is never taken for a
+	 * pass (the stubs let a call that passes the checks run through).
+	 */
 	const outcome = async (actor: TenantCtx['actor'], call: () => Promise<unknown>) => {
 		try {
 			await as(actor, call);
-			return 'allowed';
+			return 'done';
 		} catch (err: any) {
-			return /Not allowed/.test(err.message) ? `denied: ${err.message}` : 'allowed';
+			return /Not allowed/.test(err.message)
+				? `denied: ${err.message}`
+				: `failed: ${err.message}`;
 		}
 	};
 
 	describe('create / createByProductType (warehouse-orders, createOrder)', () => {
 		const create = (userId: string, warehouseId: string) => () =>
-			service.create({ userId, warehouseId, products: [] } as any);
+			service.create({
+				userId,
+				warehouseId,
+				products: [{ productId: 'p1', count: 1 }],
+			} as any);
 		const createByProductType = (userId: string, warehouseId: string) => () =>
 			service.createByProductType(userId, warehouseId, 'p1');
 
@@ -138,8 +162,9 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 		] as const)('%s', (_name, call) => {
 			it('lets customer A order for itself, at any store', async () => {
 				expect(await outcome(customerA[1], call('customerA', 'storeS2'))).toBe(
-					'allowed',
+					'done',
 				);
+				expect(ordersService.create).toHaveBeenCalledTimes(1);
 			});
 
 			it('refuses customer B ordering for customer A, before any lookup', async () => {
@@ -152,8 +177,9 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 
 			it('lets store S1 order at its own store for a customer it may order for', async () => {
 				expect(await outcome(storeS1[1], call('customerA', 'storeS1'))).toBe(
-					'allowed',
+					'done',
 				);
+				expect(ordersService.create).toHaveBeenCalledTimes(1);
 				expect(mockAssertStoreMayOrderFor).toHaveBeenCalledWith(
 					'customerA',
 					'storeS1',
@@ -189,11 +215,12 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 
 			it('lets an admin order for any customer at any store, and the server its own calls', async () => {
 				expect(await outcome(admin[1], call('customerB', 'storeS2'))).toBe(
-					'allowed',
+					'done',
 				);
 				expect(await outcome(undefined, call('customerB', 'storeS2'))).toBe(
-					'allowed',
+					'done',
 				);
+				expect(ordersService.create).toHaveBeenCalledTimes(2);
 				expect(mockAssertStoreMayOrderFor).not.toHaveBeenCalled();
 			});
 		});
@@ -210,7 +237,7 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 			it.each([customerA, storeS1, admin])(
 				'lets %s through',
 				async (_who, actor) => {
-					expect(await outcome(actor, calls[name])).toBe('allowed');
+					expect(await outcome(actor, calls[name])).toBe('done');
 				},
 			);
 
@@ -237,7 +264,7 @@ describe('WarehousesOrdersService: who may order, add to, complete and cancel (T
 			});
 
 			it("keeps the server's own calls (no login) working", async () => {
-				expect(await outcome(undefined, calls[name])).toBe('allowed');
+				expect(await outcome(undefined, calls[name])).toBe('done');
 			});
 		});
 

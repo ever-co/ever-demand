@@ -23,7 +23,11 @@ export interface OrderParties {
 	carrier?: boolean;
 }
 
-/** read an order: everybody who takes part in it */
+/**
+ * read an order: everybody who takes part in it. (A carrier that takes new
+ * orders also reads an order offered for work, which has no carrier: that is
+ * decided where the carrier is known, OrdersService._assertMayRead.)
+ */
 export const ORDER_READERS: OrderParties = {
 	customer: true,
 	store: true,

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { throwError, firstValueFrom } from 'rxjs';
+import { BehaviorSubject, throwError, firstValueFrom } from 'rxjs';
 
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
 // this unit test: the access check in front of each order listener is
@@ -11,12 +11,13 @@ jest.mock('@pyro/io', () => ({
 }));
 // the order the stand-in DBService.get() reads, which OrdersService reads the
 // order with before it checks who asks
-const mockStored: { order: any } = { order: null };
+// (`stream`: a subject the test pushes later versions of the order into)
+const mockStored: { order: any; stream: any } = { order: null, stream: null };
 jest.mock('@pyro/db-server', () => ({
 	DBService: class {
 		get() {
 			// eslint-disable-next-line @typescript-eslint/no-var-requires
-			return require('rxjs').of(mockStored.order);
+			return mockStored.stream ?? require('rxjs').of(mockStored.order);
 		}
 	},
 	ExistenceEventType: { Updated: 'updated' },
@@ -53,6 +54,7 @@ import { OrdersService } from '../../../services/orders/OrdersService';
 import { TenantContext } from '../../../tenant/tenant-context';
 import type { TenantCtx } from '../../../tenant/tenant-context';
 import { ORDER_NOT_ALLOWED_MESSAGE } from '../../../helpers/orderAccess';
+import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 
 const ORDER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
 const T = '0000000000000000000000aa';
@@ -82,11 +84,18 @@ const admin: Who = [
 	{ id: 'a', role: 'admin', tenantRole: 'staff' },
 ];
 
-const newService = () =>
+/** a carrier that takes new orders (not blocked, inactive or deleted) */
+const activeCarrier = {
+	status: CarrierStatus.Online,
+	isActive: true,
+	isDeleted: false,
+};
+
+const newService = (carrier: any = activeCarrier) =>
 	new OrdersService(
 		{} as any,
 		{} as any,
-		{} as any,
+		{ getCurrent: jest.fn(async () => carrier) } as any,
 		{} as any,
 		{} as any,
 		{} as any,
@@ -100,6 +109,7 @@ const newService = () =>
  */
 describe('OrdersService: who may act on an order (T-3089)', () => {
 	beforeEach(() => {
+		mockStored.stream = null;
 		// customer A's order at store S1, carried by carrier C1
 		mockStored.order = {
 			id: ORDER_ID,
@@ -254,12 +264,124 @@ describe('OrdersService: who may act on an order (T-3089)', () => {
 			},
 		);
 
-		it('refuses a carrier on an order that has none, and a login on an order that is not there, with the same error', async () => {
-			mockStored.order = { ...mockStored.order, carrierId: null };
-			await expect(read(carrierC1[1])).rejects.toThrow(
+		describe('an order offered for work (no carrier yet): the carrier app opens it before it takes it', () => {
+			beforeEach(() => {
+				mockStored.order = { ...mockStored.order, carrierId: null };
+			});
+
+			it('gives it to a carrier that takes new orders', async () => {
+				await expect(read(carrierC2[1])).resolves.toBe(mockStored.order);
+			});
+
+			it.each([
+				['blocked', { ...activeCarrier, status: CarrierStatus.Blocked }],
+				['inactive', { ...activeCarrier, isActive: false }],
+				['deleted', { ...activeCarrier, isDeleted: true }],
+				['missing', null],
+			])('refuses a carrier that is %s', async (_state, carrier) => {
+				await expect(
+					as(carrierC2[1], () =>
+						firstValueFrom(newService(carrier).get(ORDER_ID)),
+					),
+				).rejects.toThrow(ORDER_NOT_ALLOWED_MESSAGE);
+			});
+
+			it('refuses it once the order is cancelled, and to customer B and store S2 always', async () => {
+				mockStored.order = { ...mockStored.order, isCancelled: true };
+				await expect(read(carrierC2[1])).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+
+				mockStored.order = { ...mockStored.order, isCancelled: false };
+				await expect(read(customerB[1])).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+				await expect(read(storeS2[1])).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+			});
+		});
+
+		it('refuses a carrier on an order another carrier carries', async () => {
+			await expect(read(carrierC2[1])).rejects.toThrow(
 				ORDER_NOT_ALLOWED_MESSAGE,
 			);
+		});
 
+		describe('a stream that is open when the order changes hands', () => {
+			const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+			const follow = (actor: TenantCtx['actor']) => {
+				const values: any[] = [];
+				const state = { completed: false, error: null as any };
+
+				as(actor, () => newService().get(ORDER_ID)).subscribe({
+					next: (value) => values.push(value),
+					error: (err) => (state.error = err),
+					complete: () => (state.completed = true),
+				});
+
+				return { values, state };
+			};
+
+			it('ends the stream of the carrier that lost the order, and gives it no later version', async () => {
+				const stream = new BehaviorSubject(mockStored.order);
+				mockStored.stream = stream;
+
+				const { values, state } = follow(carrierC1[1]);
+				await flush();
+				expect(values).toHaveLength(1);
+				expect(state.completed).toBe(false);
+
+				// another carrier took it
+				stream.next({ ...mockStored.order, carrierId: 'carrierC2' });
+				await flush();
+
+				expect(values).toHaveLength(1);
+				expect(state.completed).toBe(true);
+			});
+
+			it('ends the stream of the carrier the order was taken from when it is carried by nobody and the carrier is blocked meanwhile', async () => {
+				const stream = new BehaviorSubject(mockStored.order);
+				mockStored.stream = stream;
+				const carrier = { ...activeCarrier };
+				const service = newService(carrier);
+				const values: any[] = [];
+				const state = { completed: false };
+
+				as(carrierC1[1], () => service.get(ORDER_ID)).subscribe({
+					next: (value) => values.push(value),
+					complete: () => (state.completed = true),
+				});
+				await flush();
+				expect(values).toHaveLength(1);
+
+				// the order is given back (offered), and the carrier gets blocked
+				carrier.status = CarrierStatus.Blocked;
+				stream.next({ ...mockStored.order, carrierId: null });
+				await flush();
+
+				expect(values).toHaveLength(1);
+				expect(state.completed).toBe(true);
+			});
+
+			it('keeps the stream of its customer open through later versions', async () => {
+				const stream = new BehaviorSubject(mockStored.order);
+				mockStored.stream = stream;
+
+				const { values, state } = follow(customerA[1]);
+				await flush();
+				stream.next({ ...mockStored.order, isConfirmed: true });
+				await flush();
+
+				expect(values).toHaveLength(2);
+				expect(values[1].isConfirmed).toBe(true);
+				expect(state.completed).toBe(false);
+				expect(state.error).toBeNull();
+			});
+		});
+
+		it('refuses a login on an order that is not there, with the same error', async () => {
 			mockStored.order = null;
 			await expect(read(customerB[1])).rejects.toThrow(
 				ORDER_NOT_ALLOWED_MESSAGE,

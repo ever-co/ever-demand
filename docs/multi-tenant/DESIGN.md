@@ -263,7 +263,10 @@ login token (role `user`) at registration (`registerUserWithToken` / `user-auth.
   with `ownRecord` on the argument that holds the customer id (the `ownCustomer` rules). `user.updateUser` and
   `user-orders.get` also take store logins (the merchant app edits and lists its customers).
 - **Orders (T-3089).** Every order operation ties the login to THAT order (`helpers/orderAccess.ts`): the customer of
-  the order, its store, its assigned carrier (reads only) and admins. `order.get` / `getOrder` take all four;
+  the order, its store, its assigned carrier (reads only) and admins. `order.get` / `getOrder` take all four, and a
+  carrier that takes new orders (not blocked, inactive or deleted) also reads an order offered for work (no carrier yet:
+  the carrier app opens it before taking it). `order.get` checks the login again on every later emission, so a carrier
+  that gave the order back or lost it to another carrier gets no more updates;
   `order.cancel`, `removeProducts`, `addProductComment`, `refundWithStripe` and `warehouse-orders.cancel` / `addMore` /
   `userComplete` the customer, the store and admins; `order.payWithStripe`, `order.confirm` and `payOrderWithStripe`
   the customer and admins. The socket / GraphQL tables only let those roles in (no anonymous socket); the services

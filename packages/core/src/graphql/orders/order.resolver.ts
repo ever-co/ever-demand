@@ -20,7 +20,6 @@ import { FakeOrdersService } from '../../services/fake-data/FakeOrdersService';
 import { firstValueFrom } from 'rxjs';
 import { UseGuards } from '@nestjs/common';
 import { FakeDataGuard } from '../../auth/guards/fake-data.guard';
-import { assertOrderAccess, ORDER_READERS } from '../../helpers/orderAccess';
 
 @Resolver('Order')
 export class OrderResolver {
@@ -623,15 +622,11 @@ export class OrderResolver {
 	@Query('getOrder')
 	async getOrder(_context, { id }: { id: string }): Promise<Order> {
 		// OrdersService.get ties a customer, store or carrier login to the
-		// order (and gives an order that is not there the same answer as the
-		// order of somebody else: ids are guessable)
-		const order = await firstValueFrom(this._ordersService.get(id));
-
-		// checked on the order read here too (T-3089): admins, its customer,
-		// its store and its assigned carrier
-		assertOrderAccess(order, ORDER_READERS);
-
-		return order;
+		// order (T-3089: its customer, its store, its assigned carrier or an
+		// order offered to a carrier, admins any) and gives an order that is
+		// not there the same answer as the order of somebody else: ids are
+		// guessable
+		return firstValueFrom(this._ordersService.get(id));
 	}
 
 	@Query('orders')

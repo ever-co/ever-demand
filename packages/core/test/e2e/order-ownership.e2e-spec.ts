@@ -59,15 +59,26 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 	/** What the server refused for, and not the operation itself failing for another reason. */
 	const REFUSED = /Not allowed|Log in to use/;
 
-	/** 'refused' when the access check stopped the call; 'allowed' for any other outcome. */
+	/**
+	 * 'refused' when the access check stopped the call, 'done' when it
+	 * succeeded, else `failed: <message>`: another error is never taken for a
+	 * pass, a test that expects the call to get past the access check names
+	 * the error the work after it ends with.
+	 */
 	async function outcome(call: Promise<unknown>): Promise<string> {
 		try {
 			await call;
-			return 'allowed';
+			return 'done';
 		} catch (err: any) {
-			return REFUSED.test(String(err?.message)) ? 'refused' : 'allowed';
+			const message = String(err?.message);
+			return REFUSED.test(message) ? 'refused' : `failed: ${message}`;
 		}
 	}
+
+	/** the work after the access check: an order paid already is not charged again */
+	const ALREADY_PAID = 'failed: Order is already paid';
+	/** the work after the access check: no card was charged for the cancelled order */
+	const NO_CHARGE_TO_REFUND = /^failed: There is no order with stripeChargeId field/;
 
 	/** The error message of a call, or null when it succeeded. */
 	async function errorOf(call: Promise<unknown>): Promise<string | null> {
@@ -275,15 +286,48 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 			}
 		});
 
-		it('refuses the carrier on an order that has none (not yet taken)', async () => {
+		it('lets a carrier open an order offered for work (no carrier yet), as the carrier app does before it takes it', async () => {
 			const orderId = await orderOfA();
 
-			expect((await read(asC1, orderId)).error).toMatch(REFUSED);
-			expect((await read(asA, orderId)).value._id).toBe(orderId);
+			for (const [who, client] of [
+				['C1', asC1],
+				['C2', asC2],
+			] as [string, PyroClient][]) {
+				const { value, error } = await read(client, orderId);
+
+				expect([who, error]).toEqual([who, undefined]);
+				expect([who, value._id]).toEqual([who, orderId]);
+			}
+
+			// customer B and store S2 still get nothing of it
+			expect((await read(asB, orderId)).error).toMatch(REFUSED);
+			expect((await read(asS2, orderId)).error).toMatch(REFUSED);
+		});
+
+		it('ends the stream of a carrier when another carrier takes the order, with no later version', async () => {
+			const orderId = await orderOfA();
+
+			// C2 follows the offered order, then C1 takes it (the store packed it)
+			const stream = await asC2.observe('order', 'get', orderId);
+			try {
+				await stream.next((o) => o?._id === orderId);
+				const seen = stream.values.length;
+
+				await staff.call('order', 'updateWarehouseStatus', orderId, PACKAGING_FINISHED);
+				await staff.call('carrier-orders', 'selectedForDelivery', C1.id, [orderId]);
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+
+				// nothing of the order carried by C1 reached C2
+				expect(stream.values.filter((o) => o?.carrier != null)).toEqual([]);
+				expect(stream.values.length).toBeGreaterThanOrEqual(seen);
+			} finally {
+				stream.unsubscribe();
+			}
 		});
 
 		it('answers an order that is not there like the order of somebody else', async () => {
-			const orderId = await orderOfA();
+			// carried by C1: an order offered for work is readable to carrier C2
+			const orderId = await carriedOrderOfA();
 			const missing = '0'.repeat(24);
 
 			for (const client of [asB, asS2, asC2]) {
@@ -380,10 +424,12 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 
 			await asA.call('warehouse-orders', 'userComplete', orderId);
 
-			// pays and refunds pass the access check (Stripe is not the point here)
-			expect(await outcome(asA.call('order', 'payWithStripe', orderId, 'card_x'))).toBe('allowed');
+			// paying and refunding pass the access check, and end with the answer of
+			// the work after it (no card is charged: Stripe is not the point here)
+			await staff.call('order', 'paid', orderId);
+			expect(await outcome(asA.call('order', 'payWithStripe', orderId, 'card_x'))).toBe(ALREADY_PAID);
 			expect((await asA.call('warehouse-orders', 'cancel', orderId)).isCancelled).toBe(true);
-			expect(await outcome(asA.call('order', 'refundWithStripe', orderId))).toBe('allowed');
+			expect(await outcome(asA.call('order', 'refundWithStripe', orderId))).toMatch(NO_CHARGE_TO_REFUND);
 		});
 
 		it("lets A remove products of its order, and S1 comment on, change and cancel its store's order", async () => {
@@ -399,7 +445,7 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 			expect(commented.products.find((p) => p._id === line._id).comment).toBe('from the store');
 
 			expect((await asS1.call('order', 'cancel', second)).isCancelled).toBe(true);
-			expect(await outcome(asS1.call('order', 'refundWithStripe', second))).toBe('allowed');
+			expect(await outcome(asS1.call('order', 'refundWithStripe', second))).toMatch(NO_CHARGE_TO_REFUND);
 		});
 
 		it('lets an admin act on every order of the tenant', async () => {
@@ -559,6 +605,9 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 
 		it("refuses paying A's order without a login, as B, S2 or a carrier, and lets A and an admin through to the payment", async () => {
 			const orderId = await orderOfA();
+			// paid already: a call that passes the access check ends with this
+			// answer, and no card is charged (Stripe is not the point here)
+			await staff.call('order', 'paid', orderId);
 
 			for (const token of [ANONYMOUS, B.token, S1.token, S2.token, C1.token]) {
 				const res = await gql(pay, { id: orderId }, token);
@@ -567,7 +616,7 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 
 			for (const token of [A.token, adminToken]) {
 				const res = await gql(pay, { id: orderId }, token);
-				expect(res.errors?.[0]?.message ?? '').not.toMatch(REFUSED);
+				expect(res.errors?.[0]?.message).toBe('Order is already paid');
 			}
 		});
 
