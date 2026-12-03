@@ -90,8 +90,7 @@ describe('SOCKET_ACCESS', () => {
 		for (const key of [
 			'user-auth.register',
 			'user-auth.registerWithToken',
-			'warehouse-orders.create',
-			'order.get',
+			'order.getStripeCurrency',
 			'geo-location-warehouses.get',
 			'device.create',
 		]) {
@@ -115,6 +114,79 @@ describe('SOCKET_ACCESS', () => {
 			false,
 		);
 		expect(isAllowed(SOCKET_ACCESS['carrier.register'], staff)).toBe(false);
+	});
+});
+
+describe('order listeners: no anonymous socket, the roles that take part in an order (T-3089)', () => {
+	const t = '0000000000000000000000aa';
+	const as = (role: 'admin' | 'user' | 'warehouse' | 'carrier') => ({
+		tenantId: t,
+		actor: { id: 'x1', role, ...(role === 'admin' ? { tenantRole: 'staff' as const } : {}) },
+	});
+	const anonymous = { tenantId: t };
+
+	/** every order listener that takes an order id (or creates an order) and who may call it */
+	const orderListeners: Record<
+		string,
+		{ user: boolean; warehouse: boolean; carrier: boolean }
+	> = {
+		'order.get': { user: true, warehouse: true, carrier: true },
+		'order.payWithStripe': { user: true, warehouse: false, carrier: false },
+		'order.confirm': { user: true, warehouse: false, carrier: false },
+		'order.refundWithStripe': { user: true, warehouse: true, carrier: false },
+		'order.removeProducts': { user: true, warehouse: true, carrier: false },
+		'order.addProductComment': { user: true, warehouse: true, carrier: false },
+		'order.cancel': { user: true, warehouse: true, carrier: false },
+		'warehouse-orders.create': { user: true, warehouse: true, carrier: false },
+		'warehouse-orders.createByProductType': {
+			user: true,
+			warehouse: true,
+			carrier: false,
+		},
+		'warehouse-orders.userComplete': { user: true, warehouse: true, carrier: false },
+		'warehouse-orders.addMore': { user: true, warehouse: true, carrier: false },
+		'warehouse-orders.cancel': { user: true, warehouse: true, carrier: false },
+	};
+
+	it('refuses an anonymous socket on every one of them', () => {
+		for (const key of Object.keys(orderListeners)) {
+			expect([key, isAllowed(SOCKET_ACCESS[key], anonymous, ['o1'])]).toEqual([
+				key,
+				false,
+			]);
+		}
+	});
+
+	it('lets admins in on every one of them', () => {
+		for (const key of Object.keys(orderListeners)) {
+			expect([key, isAllowed(SOCKET_ACCESS[key], as('admin'), ['o1'])]).toEqual([
+				key,
+				true,
+			]);
+		}
+	});
+
+	it('lets the customer, store and carrier logins in only where they take part (the service checks the order)', () => {
+		for (const [key, who] of Object.entries(orderListeners)) {
+			for (const role of ['user', 'warehouse', 'carrier'] as const) {
+				expect([
+					key,
+					role,
+					isAllowed(SOCKET_ACCESS[key], as(role), ['o1']),
+				]).toEqual([key, role, who[role]]);
+			}
+		}
+	});
+
+	it('keeps the order listeners of the services in the table (none left public by order id)', () => {
+		for (const key of Object.keys(SOCKET_ACCESS)) {
+			if (key.startsWith('order.') || key.startsWith('warehouse-orders.')) {
+				expect([key, SOCKET_ACCESS[key] === 'public']).toEqual([
+					key,
+					key === 'order.getStripeCurrency',
+				]);
+			}
+		}
 	});
 });
 

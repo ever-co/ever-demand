@@ -19,6 +19,9 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	const pyro = new PyroClient();
 	// the merchant and carrier apps: their login token in the socket handshake
 	let staff: PyroClient;
+	// the shop after the sign-up: the customer's login token in the handshake,
+	// which the order calls need (T-3089)
+	let customer: PyroClient;
 
 	let warehouseId: string;
 	let productId: string;
@@ -38,12 +41,13 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	afterAll(() => {
 		pyro.close();
 		staff.close();
+		customer?.close();
 	});
 
-	it('registers a customer (user-auth.register)', async () => {
+	it('registers a customer and gets its login token (user-auth.registerWithToken)', async () => {
 		const email = `pyro_${unique()}@example.com`;
 
-		user = await pyro.call('user-auth', 'register', {
+		const registered = await pyro.call('user-auth', 'registerWithToken', {
 			user: {
 				email,
 				firstName: 'Grace',
@@ -53,6 +57,8 @@ describe('socket.io pyro routers: registration and order flow', () => {
 			},
 			password: 'pyro-password',
 		});
+		user = registered.user;
+		customer = new PyroClient({ token: registered.token });
 
 		expect(user).toMatchObject({ email, firstName: 'Grace', apartment: '7' });
 		expect(user._id).toMatch(/^[0-9a-f]{24}$/);
@@ -96,7 +102,7 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	});
 
 	it('creates an order (warehouse-orders.create)', async () => {
-		const order = await pyro.call('warehouse-orders', 'create', {
+		const order = await customer.call('warehouse-orders', 'create', {
 			warehouseId,
 			userId: user._id,
 			products: [{ productId, count: 2 }],
@@ -127,7 +133,7 @@ describe('socket.io pyro routers: registration and order flow', () => {
 
 	it('refuses an order for more than the stock', async () => {
 		await expect(
-			pyro.call('warehouse-orders', 'create', {
+			customer.call('warehouse-orders', 'create', {
 				warehouseId,
 				userId: user._id,
 				products: [{ productId, count: 50 }],
@@ -136,10 +142,10 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	});
 
 	it('pushes status changes to an order.get subscriber', async () => {
-		const subscription = await pyro.observe('order', 'get', orderId);
+		const subscription = await customer.observe('order', 'get', orderId);
 		await subscription.next((o) => o != null && o._id === orderId);
 
-		const confirmed = await pyro.call('order', 'confirm', orderId);
+		const confirmed = await customer.call('order', 'confirm', orderId);
 		expect(confirmed.isConfirmed).toBe(true);
 
 		// ReadyForProcessing (1) -> PackagingFinished (6), skipping steps is allowed
@@ -192,13 +198,13 @@ describe('socket.io pyro routers: registration and order flow', () => {
 	});
 
 	it('cancels an order and gives its stock back (warehouse-orders.cancel)', async () => {
-		const order = await pyro.call('warehouse-orders', 'create', {
+		const order = await customer.call('warehouse-orders', 'create', {
 			warehouseId,
 			userId: user._id,
 			products: [{ productId, count: 1 }],
 		});
 
-		const cancelled = await pyro.call('warehouse-orders', 'cancel', order._id);
+		const cancelled = await customer.call('warehouse-orders', 'cancel', order._id);
 		expect(cancelled.isCancelled).toBe(true);
 
 		const subscription = await pyro.observe('warehouse', 'get', warehouseId, true);
@@ -214,6 +220,8 @@ describe('socket.io pyro routers: registration and order flow', () => {
 
 	it('refuses store and carrier actions on a socket without a login', async () => {
 		await expect(pyro.call('order', 'paid', orderId)).rejects.toThrow(/Log in to use order.paid/);
+		// the order calls need a login too (order-ownership.e2e-spec.ts)
+		await expect(pyro.call('order', 'confirm', orderId)).rejects.toThrow(/Log in to use order.confirm/);
 		await expect(
 			pyro.call('warehouse-products', 'changePrice', warehouseId, productId, 1)
 		).rejects.toThrow(/Log in/);
@@ -224,7 +232,7 @@ describe('socket.io pyro routers: registration and order flow', () => {
 
 	it('answers an error, not a crash, for an unknown order', async () => {
 		await expect(
-			pyro.call('order', 'confirm', '000000000000000000000000')
+			customer.call('order', 'confirm', '000000000000000000000000')
 		).rejects.toThrow();
 	});
 });

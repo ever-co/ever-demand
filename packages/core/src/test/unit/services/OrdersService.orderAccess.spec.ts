@@ -1,0 +1,279 @@
+import 'reflect-metadata';
+import { throwError, firstValueFrom } from 'rxjs';
+
+// Keep the heavy service graph (mongoose models, env, router wiring) out of
+// this unit test: the access check in front of each order listener is
+// exercised, against one order held in memory.
+jest.mock('@pyro/io', () => ({
+	asyncListener: () => () => undefined,
+	observableListener: () => () => undefined,
+	routerName: () => () => undefined,
+}));
+// the order the stand-in DBService.get() reads, which OrdersService reads the
+// order with before it checks who asks
+const mockStored: { order: any } = { order: null };
+jest.mock('@pyro/db-server', () => ({
+	DBService: class {
+		get() {
+			// eslint-disable-next-line @typescript-eslint/no-var-requires
+			return require('rxjs').of(mockStored.order);
+		}
+	},
+	ExistenceEventType: { Updated: 'updated' },
+}));
+jest.mock('../../../env', () => ({
+	env: { STRIPE_SECRET_KEY: 'test-stripe-key' },
+}));
+jest.mock('../../../helpers/Log', () => ({
+	createEverLogger: () => ({
+		info: jest.fn(),
+		warn: jest.fn(),
+		error: jest.fn(),
+	}),
+}));
+jest.mock('../../../tenant/card-payments', () => ({
+	assertCardPaymentsAvailable: () => undefined,
+}));
+jest.mock('../../../services/warehouses', () => ({
+	WarehousesService: class {},
+	WarehousesProductsService: class {},
+}));
+jest.mock('../../../services/users', () => ({ UsersService: class {} }));
+jest.mock('../../../services/carriers/CarriersService', () => ({
+	__esModule: true,
+	default: class {},
+}));
+jest.mock('../../../services/products', () => ({ ProductsService: class {} }));
+jest.mock('stripe', () => ({
+	__esModule: true,
+	default: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { OrdersService } from '../../../services/orders/OrdersService';
+import { TenantContext } from '../../../tenant/tenant-context';
+import type { TenantCtx } from '../../../tenant/tenant-context';
+import { ORDER_NOT_ALLOWED_MESSAGE } from '../../../helpers/orderAccess';
+
+const ORDER_ID = '5f1a2b3c4d5e6f7a8b9c0d1e';
+const T = '0000000000000000000000aa';
+/** the work after the access check is not the point here: reaching it is */
+const PAST_ACCESS = 'reached the work after the access check';
+const NOT_THERE = `Order with id '${ORDER_ID}' does not exists!`;
+
+const as = <R>(actor: TenantCtx['actor'], fn: () => R) =>
+	TenantContext.run({ tenantId: T, actor }, fn);
+
+type Who = [string, TenantCtx['actor']];
+
+const customerA: Who = ['customer A', { id: 'customerA', role: 'user' }];
+const customerB: Who = ['customer B', { id: 'customerB', role: 'user' }];
+const storeS1: Who = ['store S1', { id: 'storeS1', role: 'warehouse' }];
+const storeS2: Who = ['store S2', { id: 'storeS2', role: 'warehouse' }];
+const carrierC1: Who = [
+	'the assigned carrier',
+	{ id: 'carrierC1', role: 'carrier' },
+];
+const carrierC2: Who = [
+	'the unassigned carrier',
+	{ id: 'carrierC2', role: 'carrier' },
+];
+const admin: Who = [
+	'an admin',
+	{ id: 'a', role: 'admin', tenantRole: 'staff' },
+];
+
+const newService = () =>
+	new OrdersService(
+		{} as any,
+		{} as any,
+		{} as any,
+		{} as any,
+		{} as any,
+		{} as any,
+	);
+
+/**
+ * Access to the order listeners of OrdersService (T-3089): the customer of the
+ * order, its store, its assigned carrier (reads only) and admins. Customer B,
+ * store S2 and an unassigned carrier get the answer of an order that is not
+ * there.
+ */
+describe('OrdersService: who may act on an order (T-3089)', () => {
+	beforeEach(() => {
+		// customer A's order at store S1, carried by carrier C1
+		mockStored.order = {
+			id: ORDER_ID,
+			user: { id: 'customerA' },
+			warehouseId: 'storeS1',
+			carrierId: 'carrierC1',
+			isDeleted: false,
+			isCancelled: false,
+			isPaid: false,
+		};
+	});
+
+	describe('the listeners that change an order', () => {
+		let service: OrdersService;
+		let work: jest.Mock;
+
+		beforeEach(() => {
+			work = jest.fn(async () => {
+				throw new Error(PAST_ACCESS);
+			});
+			service = newService();
+
+			// everything after the access check stops at `work`
+			Object.assign(service as any, {
+				_get: work,
+				_updateIfMatches: work,
+				get: jest.fn(() => throwError(() => new Error(PAST_ACCESS))),
+			});
+		});
+
+		const listeners: Record<string, () => Promise<unknown>> = {
+			payWithStripe: () => service.payWithStripe(ORDER_ID, 'card1'),
+			confirm: () => service.confirm(ORDER_ID),
+			refundWithStripe: () => service.refundWithStripe(ORDER_ID),
+			removeProducts: () => service.removeProducts(ORDER_ID, ['p1']),
+			addProductComment: () =>
+				service.addProductComment(ORDER_ID, 'p1', 'no onions'),
+			cancel: () => service.cancel(ORDER_ID),
+		};
+
+		/** 'denied' (the access check), 'allowed' (it got to the work), or what else went wrong */
+		const outcome = async (name: string, actor: TenantCtx['actor']) => {
+			try {
+				await as(actor, listeners[name]);
+				return 'allowed';
+			} catch (err: any) {
+				if (err.message === ORDER_NOT_ALLOWED_MESSAGE) {
+					return 'denied';
+				}
+
+				return err.message === PAST_ACCESS
+					? 'allowed'
+					: `failed: ${err.message}`;
+			}
+		};
+
+		const cases: [string, Who[], Who[]][] = [
+			// pay and confirm: the customer of the order and admins only
+			[
+				'payWithStripe',
+				[customerA, admin],
+				[customerB, storeS1, storeS2, carrierC1, carrierC2],
+			],
+			[
+				'confirm',
+				[customerA, admin],
+				[customerB, storeS1, storeS2, carrierC1, carrierC2],
+			],
+			// the rest: the customer and the store of the order, and admins
+			[
+				'refundWithStripe',
+				[customerA, storeS1, admin],
+				[customerB, storeS2, carrierC1, carrierC2],
+			],
+			[
+				'removeProducts',
+				[customerA, storeS1, admin],
+				[customerB, storeS2, carrierC1, carrierC2],
+			],
+			[
+				'addProductComment',
+				[customerA, storeS1, admin],
+				[customerB, storeS2, carrierC1, carrierC2],
+			],
+			[
+				'cancel',
+				[customerA, storeS1, admin],
+				[customerB, storeS2, carrierC1, carrierC2],
+			],
+		];
+
+		describe.each(cases)('%s', (name, allowedLogins, deniedLogins) => {
+			it.each(allowedLogins)(
+				'lets %s through to the work',
+				async (_who, actor) => {
+					expect(await outcome(name, actor)).toBe('allowed');
+				},
+			);
+
+			it.each(deniedLogins)(
+				'refuses %s before any work',
+				async (_who, actor) => {
+					expect(await outcome(name, actor)).toBe('denied');
+					expect(work).not.toHaveBeenCalled();
+				},
+			);
+
+			it('answers an order that is not there like the order of somebody else, for a login that is not an admin', async () => {
+				mockStored.order = null;
+
+				for (const [, actor] of [customerA, storeS1, carrierC1]) {
+					expect(await outcome(name, actor)).toBe('denied');
+				}
+
+				// an admin and the server's own call are told it is not there
+				for (const actor of [admin[1], undefined]) {
+					expect(await outcome(name, actor)).toBe(`failed: ${NOT_THERE}`);
+				}
+			});
+
+			it('treats a deleted order as not there', async () => {
+				mockStored.order = { ...mockStored.order, isDeleted: true };
+
+				expect(await outcome(name, customerA[1])).toBe('denied');
+				expect(await outcome(name, admin[1])).toBe(`failed: ${NOT_THERE}`);
+			});
+
+			it("keeps the server's own calls (no login) working", async () => {
+				expect(await outcome(name, undefined)).toBe('allowed');
+			});
+		});
+	});
+
+	/** the order the shops, the merchant tablet and the carrier app follow */
+	describe('get', () => {
+		const read = (actor: TenantCtx['actor']) =>
+			as(actor, () => firstValueFrom(newService().get(ORDER_ID)));
+
+		it.each([customerA, storeS1, carrierC1, admin])(
+			'gives the order to %s',
+			async (_who, actor) => {
+				await expect(read(actor)).resolves.toBe(mockStored.order);
+			},
+		);
+
+		it.each([customerB, storeS2, carrierC2])(
+			'refuses %s',
+			async (_who, actor) => {
+				await expect(read(actor)).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+			},
+		);
+
+		it('refuses a carrier on an order that has none, and a login on an order that is not there, with the same error', async () => {
+			mockStored.order = { ...mockStored.order, carrierId: null };
+			await expect(read(carrierC1[1])).rejects.toThrow(
+				ORDER_NOT_ALLOWED_MESSAGE,
+			);
+
+			mockStored.order = null;
+			await expect(read(customerB[1])).rejects.toThrow(
+				ORDER_NOT_ALLOWED_MESSAGE,
+			);
+			await expect(read(storeS2[1])).rejects.toThrow(
+				ORDER_NOT_ALLOWED_MESSAGE,
+			);
+			await expect(read(admin[1])).rejects.toThrow(NOT_THERE);
+		});
+
+		it("keeps the server's own reads (no login) working", async () => {
+			await expect(
+				firstValueFrom(newService().get(ORDER_ID)),
+			).resolves.toBe(mockStored.order);
+		});
+	});
+});

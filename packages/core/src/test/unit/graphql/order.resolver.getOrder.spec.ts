@@ -26,12 +26,18 @@ import type { TenantCtx } from '../../../tenant/tenant-context';
 
 /**
  * getOrder reads an order by its id, which is guessable: a customer login
- * reads its own orders only (T-3084). Admins, stores, carriers and calls
+ * reads its own orders only (T-3084), a store login the orders of its store
+ * and a carrier login the orders assigned to it (T-3089). Admins and calls
  * without a login (the server's own) keep their access.
  */
-describe('OrderResolver.getOrder: a customer login reads its own orders only (T-3084)', () => {
+describe('OrderResolver.getOrder: its customer, store, assigned carrier and admins only (T-3084, T-3089)', () => {
 	const t = '0000000000000000000000aa';
-	const orderOfA = { id: 'o1', user: { id: 'customerA' } };
+	const orderOfA = {
+		id: 'o1',
+		user: { id: 'customerA' },
+		warehouseId: 'storeS1',
+		carrierId: 'carrierC1',
+	};
 	let resolver: OrderResolver;
 
 	const as = (actor: TenantCtx['actor']) =>
@@ -79,7 +85,7 @@ describe('OrderResolver.getOrder: a customer login reads its own orders only (T-
 		);
 	});
 
-	it('refuses a customer login on an order id the service does not know, with the same error', async () => {
+	it("passes on the service's error for an order id it does not know (the service answers a login that is not an admin like another's order)", async () => {
 		const orders = {
 			get: jest.fn(() =>
 				throwError(
@@ -96,10 +102,6 @@ describe('OrderResolver.getOrder: a customer login reads its own orders only (T-
 			{} as any,
 		);
 
-		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
-			/this is not your order/,
-		);
-		// staff keep the service's answer
 		await expect(
 			as({ id: 'a', role: 'admin', tenantRole: 'staff' }),
 		).rejects.toThrow(/does not exists/);
@@ -107,10 +109,19 @@ describe('OrderResolver.getOrder: a customer login reads its own orders only (T-
 
 	it.each([
 		['an admin', { id: 'a', role: 'admin', tenantRole: 'staff' }],
-		['a store', { id: 's', role: 'warehouse' }],
-		['a carrier', { id: 'c', role: 'carrier' }],
-	] as const)('keeps the access of %s', async (_who, actor) => {
+		['the store of the order', { id: 'storeS1', role: 'warehouse' }],
+		['the assigned carrier', { id: 'carrierC1', role: 'carrier' }],
+	] as const)('gives the order to %s', async (_who, actor) => {
 		await expect(as(actor as TenantCtx['actor'])).resolves.toBe(orderOfA);
+	});
+
+	it.each([
+		['another store', { id: 'storeS2', role: 'warehouse' }],
+		['another carrier', { id: 'carrierC2', role: 'carrier' }],
+	] as const)('refuses %s with the same error (T-3089)', async (_who, actor) => {
+		await expect(as(actor as TenantCtx['actor'])).rejects.toThrow(
+			/this is not your order/,
+		);
 	});
 
 	it('keeps the access of the server own calls (no login)', async () => {

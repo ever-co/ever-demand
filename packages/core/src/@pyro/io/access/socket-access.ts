@@ -21,9 +21,14 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * orders for itself only (WarehousesOrdersService.create). What stays public:
  * registration, login, the existence checks, browsing and the static pages. A
  * shop session without a token (a stored customer id only) is refused and the
- * shop registers again. Still open, as a follow-up (DESIGN.md §5): the order
- * listeners the shops call by order id (`order.*`, `warehouse-orders.*`
- * except `get`), which have no customer id argument to check.
+ * shop registers again.
+ *
+ * Orders (T-3089): the order listeners take an order id, not a customer id, so
+ * the table lets in the roles that take part in an order (customer, store,
+ * carrier for reads) and admins, and no anonymous socket; the service then
+ * ties the login to THAT order (helpers/orderAccess.ts): its customer, its
+ * store, its assigned carrier (reads), an admin. Same answer for an order that
+ * is not there.
  */
 export type SocketAccess = GraphQLAccess;
 
@@ -84,6 +89,19 @@ const ownCustomerOrStore = {
 	roles: ['admin', 'warehouse', 'user'] as any,
 	ownRecord: { roles: ['user'] as any, arg: 0 },
 };
+
+/**
+ * the logins that take part in an order: its customer, its store, and its
+ * assigned carrier (reads only); admins any. Which order is checked by the
+ * service (helpers/orderAccess.ts)
+ */
+const orderReaders = {
+	roles: ['admin', 'user', 'warehouse', 'carrier'] as any,
+};
+/** the customer or the store of an order, and admins (cancel, comment, edit lines, order) */
+const orderParties = { roles: ['admin', 'user', 'warehouse'] as any };
+/** the customer of an order, and admins (pay, confirm) */
+const customerOrAdmin = { roles: ['admin', 'user'] as any };
 
 export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	// carrier-orders (carrier app)
@@ -153,15 +171,17 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'invite.getByLocation': 'public',
 	'invite.getInvites': admin,
 
-	// orders: customers follow, pay, confirm, comment and cancel their orders
-	'order.get': 'public',
+	// orders: customers follow, pay, confirm, comment and cancel their orders.
+	// The role is checked here; whose order it is, by OrdersService and
+	// WarehousesOrdersService (helpers/orderAccess.ts, T-3089)
+	'order.get': orderReaders,
 	'order.getStripeCurrency': 'public',
-	'order.payWithStripe': 'public',
-	'order.refundWithStripe': 'public',
-	'order.confirm': 'public',
-	'order.removeProducts': 'public',
-	'order.addProductComment': 'public',
-	'order.cancel': 'public',
+	'order.payWithStripe': customerOrAdmin,
+	'order.refundWithStripe': orderParties,
+	'order.confirm': customerOrAdmin,
+	'order.removeProducts': orderParties,
+	'order.addProductComment': orderParties,
+	'order.cancel': orderParties,
 	// no store or carrier argument: OrdersService refuses a store login on
 	// another store's order and a carrier login on another carrier's order
 	// (DeliveryCompleted also marks the order paid)
@@ -220,11 +240,13 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'warehouse-carriers.get': store,
 	'warehouse-carriers.updatePassword': store,
 	'warehouse-orders.get': store,
-	'warehouse-orders.create': 'public',
-	'warehouse-orders.userComplete': 'public',
-	'warehouse-orders.addMore': 'public',
-	'warehouse-orders.createByProductType': 'public',
-	'warehouse-orders.cancel': 'public',
+	// the customer orders for itself, a store at its own store for its
+	// customers (assertMayCreateOrder); the others by the order's customer or store
+	'warehouse-orders.create': orderParties,
+	'warehouse-orders.userComplete': orderParties,
+	'warehouse-orders.addMore': orderParties,
+	'warehouse-orders.createByProductType': orderParties,
+	'warehouse-orders.cancel': orderParties,
 	'warehouse-products.get': 'public',
 	'warehouse-products.getProductsWithPagination': 'public',
 	'warehouse-products.getProductsCount': 'public',

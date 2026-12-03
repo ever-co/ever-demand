@@ -1313,10 +1313,11 @@ describe('multi-tenant isolation', () => {
 				pyro.close();
 			}
 
+			// paying takes the customer's login or an admin's (T-3089): A's admin
 			const res = await gql(
 				`mutation P($o: String!) { payOrderWithStripe(orderId: $o, cardId: "card_x") { id } }`,
 				{ o: A.orderId },
-				ANONYMOUS,
+				A.token,
 				tenantHeader(A.slug),
 			);
 			expect(res.errors?.[0].message).toMatch(unavailable);

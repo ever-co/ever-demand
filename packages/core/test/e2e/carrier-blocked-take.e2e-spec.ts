@@ -158,7 +158,9 @@ describe('a blocked or inactive carrier takes no new orders with its own login',
 
 	beforeAll(async () => {
 		mongo = await MongoClient.connect(MONGO_URL);
-		shop = new PyroClient();
+		// order calls need a login (T-3089): the fixtures are made by an admin,
+		// which may order for any customer
+		shop = new PyroClient({ token: await defaultAdminToken() });
 		admin = new PyroClient({ token: await defaultAdminToken() });
 
 		const product = await createProduct();

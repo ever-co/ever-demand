@@ -262,16 +262,22 @@ login token (role `user`) at registration (`registerUserWithToken` / `user-auth.
   `addUserRegistrationInfo`, `generateOrdersByCustomerId` (GraphQL) take an admin or the customer itself: role `user`
   with `ownRecord` on the argument that holds the customer id (the `ownCustomer` rules). `user.updateUser` and
   `user-orders.get` also take store logins (the merchant app edits and lists its customers).
-- **Orders.** `getOrder` ties the order to the calling customer in the resolver (`assertOwnCustomerOrder`); `createOrder`
-  and the socket `warehouse-orders.create` tie `userId` to the calling customer in `WarehousesOrdersService.create`
-  (`assertOwnCustomer`). `updateUserPassword` / `user-auth.updatePassword` stay open (they need the current password) but
+- **Orders (T-3089).** Every order operation ties the login to THAT order (`helpers/orderAccess.ts`): the customer of
+  the order, its store, its assigned carrier (reads only) and admins. `order.get` / `getOrder` take all four;
+  `order.cancel`, `removeProducts`, `addProductComment`, `refundWithStripe` and `warehouse-orders.cancel` / `addMore` /
+  `userComplete` the customer, the store and admins; `order.payWithStripe`, `order.confirm` and `payOrderWithStripe`
+  the customer and admins. The socket / GraphQL tables only let those roles in (no anonymous socket); the services
+  compare the order. A login that is not an admin gets one answer for an order that is not there and an order of
+  somebody else. `createOrder` and the socket `warehouse-orders.create` / `createByProductType` (`assertMayCreateOrder`):
+  a customer login orders for itself; a store login only at its own store, for a customer with an order there or a
+  customer registered within the last hour that has no order yet (the merchant app registers a walk-in customer and
+  orders for them); never a carrier login. The GraphQL `users` list of a store login holds the customers with an order
+  at that store only. `updateUserPassword` / `user-auth.updatePassword` stay open (they need the current password) but
   refuse a customer login on another customer's password.
 - **Public on purpose.** Registration (`register`, `registerWithToken`, `registerUser`, `registerUserWithToken`), login,
   the existence checks (`isUserExists`, `isUserEmailExists`), product and store browsing and the static pages.
-- **Still open (follow-up).** The socket order listeners the shops call by order id (`order.*`, and
-  `warehouse-orders.create` / `addMore` / `createByProductType` / `cancel` / `userComplete` without a login) have no
-  customer id argument to check; they need the same order-owner check in `OrdersService` / `WarehousesOrdersService`
-  and the shops' tokens on every call.
+- **Still open (follow-up).** The store-scoped lists `getStoreCustomers` / `warehouse-users.get` take any store id from
+  a store login (they are not tied to the login's own store yet).
 - **Store logins.** `user.updateUser` and `user-orders.get` are for the customers of the store only: `updateUser`
   refuses a customer without an order at the store of the login and `user-orders.get` lists the orders at that store
   only (`helpers/storeCustomer.ts`).

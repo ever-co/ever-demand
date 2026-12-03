@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Order from '@modules/server.common/entities/Order';
+import User from '@modules/server.common/entities/User';
 import { getModel } from '@pyro/db-server/model';
 import { TenantContext } from '../tenant/tenant-context';
 import { isObjectIdHexString } from './objectIds';
@@ -36,6 +37,74 @@ async function hasOrderAtStore(
 		.exec();
 
 	return found != null;
+}
+
+/**
+ * The ids of the customers with an order (not deleted) at the store: the
+ * customers of that store (T-3089).
+ */
+export async function storeCustomerIds(
+	storeId: string,
+): Promise<mongoose.Types.ObjectId[]> {
+	// the tenant plugin limits the query to the tenant of the call
+	return (getModel(Order) as any)
+		.distinct('user._id', {
+			warehouse: storeId,
+			isDeleted: { $eq: false },
+		})
+		.exec();
+}
+
+/**
+ * How long after its registration a customer without any order may still get
+ * its first order from a store: the merchant app registers a walk-in customer
+ * and orders for them straight away.
+ */
+export const WALK_IN_WINDOW_MS = 60 * 60 * 1000;
+
+/** Whether the customer registered within WALK_IN_WINDOW_MS and has no order yet. */
+async function isNewCustomerWithoutOrders(
+	customerId: string,
+): Promise<boolean> {
+	const id = new mongoose.Types.ObjectId(customerId);
+
+	const recent = await (getModel(User) as any)
+		.exists({
+			_id: id,
+			isDeleted: { $eq: false },
+			_createdAt: { $gte: new Date(Date.now() - WALK_IN_WINDOW_MS) },
+		})
+		.exec();
+
+	if (recent == null) {
+		return false;
+	}
+
+	const anyOrder = await (getModel(Order) as any)
+		.exists({ 'user._id': id, isDeleted: { $eq: false } })
+		.exec();
+
+	return anyOrder == null;
+}
+
+/**
+ * Refuses a store login on ordering for a customer that is not one of its
+ * customers (an order at the store) or a new customer without any order yet
+ * (the same answer for an unknown customer). Others pass.
+ */
+export async function assertStoreMayOrderFor(
+	customerId: unknown,
+	storeId: string,
+): Promise<void> {
+	if (
+		!isObjectIdHexString(customerId) ||
+		!(
+			(await hasOrderAtStore(customerId, storeId)) ||
+			(await isNewCustomerWithoutOrders(customerId))
+		)
+	) {
+		throw new Error('Not allowed: this customer has no order at your store');
+	}
 }
 
 /**

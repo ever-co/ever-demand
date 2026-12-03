@@ -43,7 +43,14 @@ import Warehouse, {
 import OrderStatus from '@modules/server.common/enums/OrderStatus';
 import User from '@modules/server.common/entities/User';
 import { ProductsService } from '../../services/products';
-import { Observable } from 'rxjs';
+import { defer, Observable } from 'rxjs';
+import {
+	assertOrderAccess,
+	ORDER_CUSTOMER_ONLY,
+	ORDER_PARTIES,
+	ORDER_READERS,
+	OrderParties,
+} from '../../helpers/orderAccess';
 import Stripe from 'stripe';
 import { createStripeClient } from '../../helpers/stripe';
 import { assertCardPaymentsAvailable } from '../../tenant/card-payments';
@@ -235,10 +242,27 @@ export class OrdersService extends DBService<Order>
 		await this.Model.insertMany(orders);
 	}
 
+	/**
+	 * Follows an order. A customer, store or carrier login reads the orders
+	 * it takes part in only (its customer, its store, its assigned carrier);
+	 * admins and the server's own calls read any. An order that is not there
+	 * gets the answer of an order of somebody else (T-3089).
+	 */
 	@observableListener()
 	get(
 		id: Order['id'],
 		options: { populateWarehouse?: boolean; populateCarrier?: boolean } = {}
+	): Observable<Order> {
+		// checked once, when the call starts, with the login of the call: later
+		// emissions come from other calls' events
+		return defer(() => this._throwIfNotExists(id, ORDER_READERS)).pipe(
+			switchMap(() => this._follow(id, options))
+		);
+	}
+
+	private _follow(
+		id: Order['id'],
+		options: { populateWarehouse?: boolean; populateCarrier?: boolean }
 	): Observable<Order> {
 		if (options.populateCarrier || options.populateWarehouse) {
 			return super.get(id).pipe(
@@ -485,8 +509,10 @@ export class OrdersService extends DBService<Order>
 		cardId: string,
 		shownCurrency?: string
 	): Promise<Order> {
+		// the customer of the order pays it (T-3089); checked first, so a login
+		// that is not it learns nothing about the order or the tenant's payments
+		await this._throwIfNotExists(orderId, ORDER_CUSTOMER_ONLY);
 		assertCardPaymentsAvailable();
-		await this._throwIfNotExists(orderId);
 
 		const callId = uuid();
 
@@ -1059,7 +1085,9 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async refundWithStripe(orderId: Order['id']): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order (the shops refund right after cancelling),
+		// its store and admins (T-3089); the rules below stay
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const callId = uuid();
 
@@ -1283,7 +1311,8 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async confirm(orderId: Order['id']): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order confirms it (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_CUSTOMER_ONLY);
 
 		const currentOrder = await this._get(orderId);
 
@@ -1575,7 +1604,8 @@ export class OrdersService extends DBService<Order>
 		orderId: Order['id'],
 		productsIds: string[]
 	): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const order = await this._get(orderId);
 
@@ -1629,7 +1659,8 @@ export class OrdersService extends DBService<Order>
 		productId: string,
 		comment: string
 	): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const order = await this._get(orderId);
 		// Throws a clear error for an unknown line or a bad comment, instead of
@@ -1670,7 +1701,8 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async cancel(orderId: Order['id']): Promise<Order | null> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		// A delivered order must stay delivered: this listener is public too
 		assertOrderCanBeCancelled(await this._get(orderId));
@@ -2089,10 +2121,25 @@ export class OrdersService extends DBService<Order>
 		});
 	}
 
-	private async _throwIfNotExists(orderId: string): Promise<void> {
+	/**
+	 * Throws when the order is not there. With `parties`, a customer, store or
+	 * carrier login must also be one of them for THAT order (an admin, and the
+	 * server's own calls, may act on any), and is refused on an order that is
+	 * not there with the same error as on the order of somebody else, so the
+	 * call is no check whether an order id exists (T-3089).
+	 */
+	private async _throwIfNotExists(
+		orderId: string,
+		parties?: OrderParties
+	): Promise<void> {
 		const order = await super.get(orderId).pipe(first()).toPromise();
+		const exists = !!order && !order.isDeleted;
 
-		if (!order || order.isDeleted) {
+		if (parties) {
+			assertOrderAccess(exists ? order : null, parties);
+		}
+
+		if (!exists) {
 			throw Error(`Order with id '${orderId}' does not exists!`);
 		}
 	}

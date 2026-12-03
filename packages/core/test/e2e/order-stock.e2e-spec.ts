@@ -120,24 +120,26 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 		mongo = await MongoClient.connect(MONGO_URL);
 
 		for (let i = 0; i < CUSTOMERS; i++) {
-			const shop = new PyroClient();
-			shops.push(shop);
+			// order calls need the customer's login (T-3089), which the shop
+			// gets at registration
+			const signup = new PyroClient();
+			const { user, token } = await signup.call<{
+				user: { _id: string };
+				token: string;
+			}>('user-auth', 'registerWithToken', {
+				user: {
+					email: `race_${unique()}@example.com`,
+					firstName: 'Race',
+					lastName: `Customer ${i}`,
+					apartment: String(i + 1),
+					geoLocation: geoLocation(),
+				},
+				password: 'race-password',
+			});
+			signup.close();
 
-			const customer = await shop.call<{ _id: string }>(
-				'user-auth',
-				'register',
-				{
-					user: {
-						email: `race_${unique()}@example.com`,
-						firstName: 'Race',
-						lastName: `Customer ${i}`,
-						apartment: String(i + 1),
-						geoLocation: geoLocation(),
-					},
-					password: 'race-password',
-				}
-			);
-			customerIds.push(customer._id);
+			shops.push(new PyroClient({ token }));
+			customerIds.push(user._id);
 		}
 	});
 
