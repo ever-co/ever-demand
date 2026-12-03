@@ -19,7 +19,7 @@ jest.mock('./WarehousesOrdersService', () => ({
 }));
 jest.mock('./WarehousesService', () => ({ WarehousesService: class {} }));
 
-import { NEVER } from 'rxjs';
+import { NEVER, Subject } from 'rxjs';
 import User from '@modules/server.common/entities/User';
 import { TenantContext } from '../../tenant/tenant-context';
 import type { TenantCtx } from '../../tenant/tenant-context';
@@ -141,6 +141,39 @@ describe('WarehousesUsersService store ownership', () => {
 				_id: { $in: [idA, idB] },
 				isDeleted: { $eq: false },
 			});
+		});
+
+		it('does not drop an order change that arrives while a read is pending', async () => {
+			const events = new Subject<unknown>();
+			getExistence.mockReturnValue(events);
+
+			// the first read is slow and sees A only; the second sees A and B
+			let release!: () => void;
+			const slow = new Promise<string[]>((resolve) => {
+				release = () => resolve([idA]);
+			});
+			distinct
+				.mockReturnValueOnce({ exec: () => slow })
+				.mockReturnValue({ exec: async () => [idA, idB] });
+			mockUserFind.mockImplementation((filter: any) => ({
+				lean: () => ({
+					exec: async () =>
+						filter._id.$in.map((_id: string) => ({ _id })),
+				}),
+			}));
+
+			const emitted: string[][] = [];
+			const subscription = as(admin, () => service.get('storeA')).subscribe(
+				(users) => emitted.push(users.map((u) => u.id)),
+			);
+
+			// B orders while the first read is still pending
+			events.next({});
+			release();
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			subscription.unsubscribe();
+
+			expect(emitted[emitted.length - 1]).toEqual([idA, idB]);
 		});
 
 		it('lists nothing, without reading the users, for a store without orders', async () => {

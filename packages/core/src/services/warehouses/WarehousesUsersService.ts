@@ -10,7 +10,7 @@ import User from '@modules/server.common/entities/User';
 import { OrdersService } from '../orders';
 import Warehouse from '@modules/server.common/entities/Warehouse';
 import { WarehousesOrdersService } from './WarehousesOrdersService';
-import { exhaustMap, first } from 'rxjs/operators';
+import { switchMap, first } from 'rxjs/operators';
 import IWarehouseUsersRouter from '@modules/server.common/routers/IWarehouseUsersRouter';
 import { WarehousesService } from './WarehousesService';
 
@@ -59,7 +59,9 @@ export class WarehousesUsersService implements IService, IWarehouseUsersRouter {
 			of(null),
 			this.warehousesOrdersService.getExistence(warehouseId)
 		).pipe(
-			exhaustMap(() => this.getStoreCustomers(warehouseId))
+			// switchMap, not exhaustMap: an order change while a read is pending
+			// must not be dropped, and only the newest read is emitted
+			switchMap(() => this.getStoreCustomers(warehouseId))
 		);
 	}
 
