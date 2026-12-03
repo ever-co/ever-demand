@@ -22,6 +22,21 @@ export function storeOfLogin(): string | undefined {
 	return actor?.role === 'warehouse' ? actor.id : undefined;
 }
 
+/**
+ * Refuses a store login on a store that is not its own, with the answer for a
+ * store that is not there (`WarehousesService.throwIfNotExists`), so a store
+ * cannot tell another store of the tenant from a missing one. Admins and the
+ * server's own calls (no store login) pass; a customer or carrier login never
+ * reaches the store-scoped customer lists (the access tables). T-3096.
+ */
+export function assertOwnStore(storeId: unknown): void {
+	const own = storeOfLogin();
+
+	if (own !== undefined && storeId !== own) {
+		throw Error(`Store with id '${String(storeId)}' does not exists!`);
+	}
+}
+
 /** Whether the customer has an order (not deleted) at the store. */
 async function hasOrderAtStore(
 	customerId: string,

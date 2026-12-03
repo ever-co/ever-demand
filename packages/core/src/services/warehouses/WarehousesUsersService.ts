@@ -3,7 +3,8 @@ import { inject, injectable, LazyServiceIdentifier } from 'inversify';
 import { createEverLogger } from '../../helpers/Log';
 import { observableListener, routerName, asyncListener } from '@pyro/io';
 import IService from '../IService';
-import { concat, Observable } from 'rxjs';
+import { concat, Observable, throwError } from 'rxjs';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 import User from '@modules/server.common/entities/User';
 import { OrdersService } from '../orders';
 import Warehouse from '@modules/server.common/entities/Warehouse';
@@ -43,6 +44,14 @@ export class WarehousesUsersService implements IService, IWarehouseUsersRouter {
 	 */
 	@observableListener()
 	get(warehouseId: Warehouse['id']): Observable<User[]> {
+		// a store login lists its own store's customers only (T-3096); checked
+		// now, in the context of the call
+		try {
+			assertOwnStore(warehouseId);
+		} catch (error) {
+			return throwError(() => error);
+		}
+
 		return concat(
 			null,
 			this.warehousesOrdersService.getExistence(warehouseId)
@@ -70,6 +79,7 @@ export class WarehousesUsersService implements IService, IWarehouseUsersRouter {
 	 */
 	@asyncListener()
 	async getPromise(warehouseId: Warehouse['id']): Promise<User[]> {
+		assertOwnStore(warehouseId);
 		await this._warehousesService.throwIfNotExists(warehouseId);
 		return this.get(warehouseId).pipe(first()).toPromise();
 	}

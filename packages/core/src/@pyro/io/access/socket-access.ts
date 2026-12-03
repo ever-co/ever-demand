@@ -29,6 +29,12 @@ import type { GraphQLAccess } from '../../../graphql/access/graphql-access';
  * ties the login to THAT order (helpers/orderAccess.ts): its customer, its
  * store, its assigned carrier (reads), an admin. Same answer for an order that
  * is not there.
+ *
+ * Store-scoped customer lists (T-3096): `warehouse-users.get` / `getPromise`
+ * take any store login in the table, and the listener ties the store id to the
+ * login (`assertOwnStore`, helpers/storeCustomer.ts): a store login gets its
+ * own store only, and the answer for a store that is not there otherwise;
+ * admins any store.
  */
 export type SocketAccess = GraphQLAccess;
 
@@ -274,6 +280,7 @@ export const SOCKET_ACCESS: Readonly<Record<string, SocketAccess>> = {
 	'warehouse.updateGeoLocation': store,
 	'warehouse.updateAvailability': store,
 	'warehouse.save': store,
+	// the store id is the login's own store (WarehousesUsersService, T-3096)
 	'warehouse-users.get': store,
 	'warehouse-users.getPromise': store,
 };

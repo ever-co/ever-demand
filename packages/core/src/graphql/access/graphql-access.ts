@@ -306,6 +306,7 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getMerchantsBuyName: 'public',
 	getStoreProducts: 'public',
 	getStoreAvailableProducts: 'public',
+	// a store login passes its own store id only (assertOwnStore, T-3096)
 	getStoreCustomers: store,
 	countStoreCustomers: store,
 	getCountExistingCustomers: store,
