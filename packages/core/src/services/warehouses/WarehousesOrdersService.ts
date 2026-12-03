@@ -38,7 +38,8 @@ import {
 	map,
 } from 'rxjs/operators';
 import { ExistenceEvent, ExistenceEventType } from '@pyro/db-server';
-import { concat, of, Observable } from 'rxjs';
+import { concat, of, Observable, throwError } from 'rxjs';
+import { assertOwnStore } from '../../helpers/storeCustomer';
 import Warehouse, {
 	WithFullProducts,
 } from '@modules/server.common/entities/Warehouse';
@@ -139,6 +140,14 @@ export class WarehousesOrdersService
 			order?: boolean;
 		} = {}
 	): Observable<Order[]> {
+		// a store login lists its own store's orders (and their customers)
+		// only (T-3096); checked now, in the context of the call
+		try {
+			assertOwnStore(warehouseId);
+		} catch (error) {
+			return throwError(() => error);
+		}
+
 		return concat(of(null), this.getExistence(warehouseId)).pipe(
 			map(async (res) => {
 				await this.warehousesService.throwIfNotExists(warehouseId);
@@ -553,6 +562,9 @@ export class WarehousesOrdersService
 		pagingOptions: IPagingOptions,
 		status: string
 	) {
+		// a store login lists its own store's orders only (T-3096)
+		assertOwnStore(storeId);
+
 		const sortObj = {};
 
 		const findObj = getStoreOrdersFingObj(storeId, status);

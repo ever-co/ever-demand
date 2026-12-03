@@ -66,10 +66,15 @@ describe('WarehousesUsersService store ownership', () => {
 	});
 
 	it('refuses a store login on an id that is not its own plain string', async () => {
-		for (const id of [undefined, null, ['storeA'], { $ne: null }] as any[]) {
-			await expect(as(storeA, () => service.getPromise(id))).rejects.toThrow(
-				/does not exists/,
-			);
+		for (const id of [
+			undefined,
+			null,
+			['storeA'],
+			{ $ne: null },
+		] as any[]) {
+			await expect(
+				as(storeA, () => service.getPromise(id)),
+			).rejects.toThrow(/does not exists/);
 		}
 
 		expect(throwIfNotExists).not.toHaveBeenCalled();

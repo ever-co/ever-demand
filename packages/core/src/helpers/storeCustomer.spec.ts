@@ -115,7 +115,9 @@ describe('assertOwnStore', () => {
 			{ id: 'c', role: 'carrier' },
 			undefined,
 		] as TenantCtx['actor'][]) {
-			expect(() => as(actor, () => assertOwnStore('storeB'))).not.toThrow();
+			expect(() =>
+				as(actor, () => assertOwnStore('storeB')),
+			).not.toThrow();
 		}
 
 		expect(() => assertOwnStore('storeB')).not.toThrow();

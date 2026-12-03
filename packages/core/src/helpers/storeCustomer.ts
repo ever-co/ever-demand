@@ -26,8 +26,9 @@ export function storeOfLogin(): string | undefined {
  * Refuses a store login on a store that is not its own, with the answer for a
  * store that is not there (`WarehousesService.throwIfNotExists`), so a store
  * cannot tell another store of the tenant from a missing one. Admins and the
- * server's own calls (no store login) pass; a customer or carrier login never
- * reaches the store-scoped customer lists (the access tables). T-3096.
+ * server's own calls (no store login) pass, and so do customer and carrier
+ * logins: the access tables keep them off the store-scoped lists (a carrier
+ * reaches store orders only through the orders offered to it). T-3096.
  */
 export function assertOwnStore(storeId: unknown): void {
 	const own = storeOfLogin();

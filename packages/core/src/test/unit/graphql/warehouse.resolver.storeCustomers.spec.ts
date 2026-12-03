@@ -36,7 +36,11 @@ describe('WarehouseResolver store customers', () => {
 	beforeEach(() => {
 		getPromise = jest.fn(async () => [{ id: 'c1' }]);
 		getOrders = jest.fn(() =>
-			of([{ user: { _id: 'c1' } }, { user: { _id: 'c1' } }, { user: { _id: 'c2' } }]),
+			of([
+				{ user: { _id: 'c1' } },
+				{ user: { _id: 'c1' } },
+				{ user: { _id: 'c2' } },
+			]),
 		);
 
 		resolver = new WarehouseResolver(
@@ -54,17 +58,23 @@ describe('WarehouseResolver store customers', () => {
 
 	it('lists the customers of its own store for a store login, and for an admin on any store', async () => {
 		await expect(
-			as(storeA, () => resolver.getStoreCustomers(undefined, { storeId: 'storeA' })),
+			as(storeA, () =>
+				resolver.getStoreCustomers(undefined, { storeId: 'storeA' }),
+			),
 		).resolves.toEqual([{ id: 'c1' }]);
 		expect(getPromise).toHaveBeenCalledWith('storeA');
 
-		await as(admin, () => resolver.getStoreCustomers(undefined, { storeId: 'storeB' }));
+		await as(admin, () =>
+			resolver.getStoreCustomers(undefined, { storeId: 'storeB' }),
+		);
 		expect(getPromise).toHaveBeenLastCalledWith('storeB');
 	});
 
 	it("refuses a store login on another store's customers, without reading them", async () => {
 		await expect(
-			as(storeA, () => resolver.getStoreCustomers(undefined, { storeId: 'storeB' })),
+			as(storeA, () =>
+				resolver.getStoreCustomers(undefined, { storeId: 'storeB' }),
+			),
 		).rejects.toThrow("Store with id 'storeB' does not exists!");
 
 		expect(getPromise).not.toHaveBeenCalled();
@@ -72,18 +82,24 @@ describe('WarehouseResolver store customers', () => {
 
 	it('counts the distinct customers of its own store for a store login, and for an admin on any store', async () => {
 		await expect(
-			as(storeA, () => resolver.countStoreCustomers(undefined, { storeId: 'storeA' })),
+			as(storeA, () =>
+				resolver.countStoreCustomers(undefined, { storeId: 'storeA' }),
+			),
 		).resolves.toBe(2);
 
 		await expect(
-			as(admin, () => resolver.countStoreCustomers(undefined, { storeId: 'storeB' })),
+			as(admin, () =>
+				resolver.countStoreCustomers(undefined, { storeId: 'storeB' }),
+			),
 		).resolves.toBe(2);
 		expect(getOrders).toHaveBeenLastCalledWith('storeB');
 	});
 
 	it("refuses a store login on another store's customer count, without reading orders", async () => {
 		await expect(
-			as(storeA, () => resolver.countStoreCustomers(undefined, { storeId: 'storeB' })),
+			as(storeA, () =>
+				resolver.countStoreCustomers(undefined, { storeId: 'storeB' }),
+			),
 		).rejects.toThrow("Store with id 'storeB' does not exists!");
 
 		expect(getOrders).not.toHaveBeenCalled();

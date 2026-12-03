@@ -237,6 +237,8 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	getOrder: customerOrder,
 	createOrder: orderForCustomer,
 	payOrderWithStripe: customerOrAdmin,
+	// a store login passes its own store id only (`findInput.warehouse`,
+	// `storeId`): assertOwnStore in the resolvers and services (T-3096)
 	orders: store,
 	getCompletedOrdersInfo: store,
 	getOrderedUsersInfo: store,
@@ -319,6 +321,7 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	updateStoreGeoLocation: store,
 	// store A's login must not try passwords on store B (T-3043)
 	updateWarehousePassword: ownStoreRecord,
+	// a store login passes its own store id only (assertOwnStore, T-3096)
 	getStoreCarriers: store,
 	getNextOrderNumber: store,
 	getStoreOrders: store,

@@ -282,11 +282,16 @@ login token (role `user`) at registration (`registerUserWithToken` / `user-auth.
 - **Store logins.** `user.updateUser` and `user-orders.get` are for the customers of the store only: `updateUser`
   refuses a customer without an order at the store of the login and `user-orders.get` lists the orders at that store
   only (`helpers/storeCustomer.ts`).
-- **Store-scoped customer lists (T-3096).** `getStoreCustomers`, `countStoreCustomers` and the socket
-  `warehouse-users.get` / `getPromise` take a store id; a store login may pass its own id only
-  (`assertOwnStore`). Any other id gets the answer for a store that is not there (`Store with id '…' does not
-  exists!`), so a store cannot tell another store of the tenant from a missing one. Admins keep every store. No app
-  calls these today (the merchant app registers the socket client but does not use it).
+- **Store-scoped lists (T-3096).** The reads that take a store id are for that store's login and admins:
+  `getStoreCustomers`, `countStoreCustomers`, `getOrderedUsersInfo`, `getStoreOrders`, `getStoreOrdersTableData`,
+  `getOrdersInDelivery`, `getCountOfStoreOrders`, `getCompletedOrdersInfo`, `getNextOrderNumber`, `getStoreCarriers`,
+  `orders` (by `findInput.warehouse`) and the socket `warehouse-users.get` / `getPromise`, `warehouse-orders.get`,
+  `warehouse-carriers.get`, `order.getOrderedUsersInfo`, `order.getOrdersInDelivery` and
+  `order.getStoreOrdersChartTotalOrders`. A store login may pass its own id only (`assertOwnStore`). Any other id
+  (or none) gets the answer for a store that is not there (`Store with id '…' does not exists!`), so a store cannot
+  tell another store of the tenant from a missing one. Admins keep every store. The merchant app passes its own
+  store (customers page: `getOrderedUsersInfo`; orders: `getStoreOrdersTableData`, `getCountOfStoreOrders`,
+  `getOrdersInDelivery`).
 
 ## 6. Signup, onboarding and the admin app
 
