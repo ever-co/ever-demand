@@ -91,9 +91,19 @@ const activeCarrier = {
 	isDeleted: false,
 };
 
-const newService = (carrier: any = activeCarrier) =>
+/** the store of the order: active, carriers do not compete for its orders */
+const activeStore = { isActive: true, isDeleted: false, carrierCompetition: false };
+
+/**
+ * an order offered to carriers for work: a delivery order (orderType 0) its
+ * store packed (warehouseStatus 6, PackagingFinished) without a carrier
+ * (carrierStatus 0, NoCarrier)
+ */
+const offered = { carrierId: null, carrierStatus: 0, orderType: 0, warehouseStatus: 6 };
+
+const newService = (carrier: any = activeCarrier, store: any = activeStore) =>
 	new OrdersService(
-		{} as any,
+		{ getCurrent: jest.fn(async () => store) } as any,
 		{} as any,
 		{ getCurrent: jest.fn(async () => carrier) } as any,
 		{} as any,
@@ -266,7 +276,7 @@ describe('OrdersService: who may act on an order (T-3089)', () => {
 
 		describe('an order offered for work (no carrier yet): the carrier app opens it before it takes it', () => {
 			beforeEach(() => {
-				mockStored.order = { ...mockStored.order, carrierId: null };
+				mockStored.order = { ...mockStored.order, ...offered };
 			});
 
 			it('gives it to a carrier that takes new orders', async () => {
@@ -297,6 +307,59 @@ describe('OrdersService: who may act on an order (T-3089)', () => {
 					ORDER_NOT_ALLOWED_MESSAGE,
 				);
 				await expect(read(storeS2[1])).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+			});
+		});
+
+		describe('only the orders the work lists offer (GeoLocationsOrdersService)', () => {
+			it.each([
+				['not packed yet', { warehouseStatus: 2 }],
+				['a takeaway order', { orderType: 1 }],
+				['picked up by a carrier already', { carrierStatus: 2, carrierId: 'carrierC1' }],
+			])('refuses an unassigned carrier an order %s', async (_what, fields) => {
+				mockStored.order = { ...mockStored.order, ...offered, ...fields };
+
+				await expect(read(carrierC2[1])).rejects.toThrow(
+					ORDER_NOT_ALLOWED_MESSAGE,
+				);
+			});
+
+			it('refuses it when its store is inactive or deleted', async () => {
+				mockStored.order = { ...mockStored.order, ...offered };
+
+				for (const store of [
+					{ ...activeStore, isActive: false },
+					{ ...activeStore, isDeleted: true },
+					null,
+				]) {
+					await expect(
+						as(carrierC2[1], () =>
+							firstValueFrom(newService(activeCarrier, store).get(ORDER_ID)),
+						),
+					).rejects.toThrow(ORDER_NOT_ALLOWED_MESSAGE);
+				}
+			});
+
+			it('gives an order another carrier selected to a competing carrier only where carriers compete', async () => {
+				mockStored.order = {
+					...mockStored.order,
+					...offered,
+					carrierId: 'carrierC1',
+					carrierStatus: 1,
+				};
+
+				await expect(
+					as(carrierC2[1], () =>
+						firstValueFrom(
+							newService(activeCarrier, {
+								...activeStore,
+								carrierCompetition: true,
+							}).get(ORDER_ID),
+						),
+					),
+				).resolves.toBe(mockStored.order);
+				await expect(read(carrierC2[1])).rejects.toThrow(
 					ORDER_NOT_ALLOWED_MESSAGE,
 				);
 			});
@@ -358,11 +421,47 @@ describe('OrdersService: who may act on an order (T-3089)', () => {
 
 				// the order is given back (offered), and the carrier gets blocked
 				carrier.status = CarrierStatus.Blocked;
-				stream.next({ ...mockStored.order, carrierId: null });
+				stream.next({ ...mockStored.order, ...offered });
 				await flush();
 
 				expect(values).toHaveLength(1);
 				expect(state.completed).toBe(true);
+			});
+
+			it('passes a failed lookup on as an error, and does not end the stream as a loss of access', async () => {
+				mockStored.order = { ...mockStored.order, ...offered };
+				const stream = new BehaviorSubject(mockStored.order);
+				mockStored.stream = stream;
+				const service = new OrdersService(
+					{
+						getCurrent: jest
+							.fn()
+							.mockResolvedValueOnce(activeStore)
+							.mockResolvedValueOnce(activeStore)
+							.mockRejectedValue(new Error('database down')),
+					} as any,
+					{} as any,
+					{ getCurrent: jest.fn(async () => activeCarrier) } as any,
+					{} as any,
+					{} as any,
+					{} as any,
+				);
+				const values: any[] = [];
+				const state = { completed: false, error: null as any };
+
+				as(carrierC2[1], () => service.get(ORDER_ID)).subscribe({
+					next: (value) => values.push(value),
+					error: (err) => (state.error = err),
+					complete: () => (state.completed = true),
+				});
+				await flush();
+				expect(values).toHaveLength(1);
+
+				stream.next({ ...mockStored.order });
+				await flush();
+
+				expect(state.completed).toBe(false);
+				expect(state.error?.message).toBe('database down');
 			});
 
 			it('keeps the stream of its customer open through later versions', async () => {

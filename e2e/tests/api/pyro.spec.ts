@@ -11,6 +11,8 @@ test.describe.configure({ mode: 'serial' });
 /** The socket.io "pyro" RPC of the apps: register, order, order statuses. */
 test.describe('socket.io pyro routers', () => {
 	const pyro = new PyroClient();
+	/** the customer's shop: order calls take the customer's login (T-3089) */
+	let shop: PyroClient;
 	let storeId: string;
 	let productId: string;
 	let storeToken: string;
@@ -25,15 +27,25 @@ test.describe('socket.io pyro routers', () => {
 		));
 	});
 
-	test.afterAll(() => pyro.close());
+	test.afterAll(() => {
+		pyro.close();
+		shop?.close();
+	});
 
 	test('user-auth.register and login', async () => {
 		const email = `e2e_pyro_${unique()}@example.com`;
 
-		user = await pyro.call('user-auth', 'register', {
-			user: { email, firstName: 'Pyro', apartment: '2', geoLocation: geoLocation() },
-			password: 'e2e-password',
-		});
+		// the shops register with registerWithToken and keep the customer's login
+		const registered = await pyro.call<{ user: typeof user; token: string }>(
+			'user-auth',
+			'registerWithToken',
+			{
+				user: { email, firstName: 'Pyro', apartment: '2', geoLocation: geoLocation() },
+				password: 'e2e-password',
+			},
+		);
+		user = registered.user;
+		shop = new PyroClient({ token: registered.token });
 		expect(user.email).toBe(email);
 
 		const login = await pyro.call('user-auth', 'login', email, 'e2e-password');
@@ -41,7 +53,7 @@ test.describe('socket.io pyro routers', () => {
 	});
 
 	test('warehouse-orders.create takes the stock', async () => {
-		const order = await pyro.call('warehouse-orders', 'create', {
+		const order = await shop.call('warehouse-orders', 'create', {
 			warehouseId: storeId,
 			userId: user._id,
 			products: [{ productId, count: 2 }],
@@ -59,10 +71,10 @@ test.describe('socket.io pyro routers', () => {
 	});
 
 	test('order.get pushes the warehouse status changes', async () => {
-		const subscription = await pyro.observe('order', 'get', orderId);
+		const subscription = await shop.observe('order', 'get', orderId);
 		await subscription.next((o) => o?._id === orderId);
 
-		await pyro.call('order', 'confirm', orderId);
+		await shop.call('order', 'confirm', orderId);
 		// a merchant action: the store logs in through the socket handshake
 		const merchant = new PyroClient({ token: storeToken });
 		try {
@@ -78,13 +90,13 @@ test.describe('socket.io pyro routers', () => {
 	});
 
 	test('a cancelled order gives its stock back', async () => {
-		const order = await pyro.call('warehouse-orders', 'create', {
+		const order = await shop.call('warehouse-orders', 'create', {
 			warehouseId: storeId,
 			userId: user._id,
 			products: [{ productId, count: 1 }],
 		});
 
-		expect((await pyro.call('warehouse-orders', 'cancel', order._id)).isCancelled).toBe(true);
+		expect((await shop.call('warehouse-orders', 'cancel', order._id)).isCancelled).toBe(true);
 
 		const subscription = await pyro.observe('warehouse', 'get', storeId, true);
 		const store = await subscription.next();

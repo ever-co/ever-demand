@@ -1,4 +1,4 @@
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { AuthGuard } from './auth.guard';
 import { HomeModuleGuard } from './main/home/home.module.guard';
@@ -36,6 +36,39 @@ describe('Carrier route guards', () => {
 		orderRouter.get.mockReturnValue(of({ id: 'o1', carrierStatus }));
 	};
 
+	/** the API refuses the read: the order is no longer this carrier's (T-3089) */
+	const withRefusedOrder = (message: string) => {
+		store.orderId = 'o1';
+		orderRouter.get.mockReturnValue(throwError(() => new Error(message)));
+	};
+
+	/** an order another carrier took, or no longer offered: forget it and go home */
+	const forgetsAnOrderNoLongerItsOwn = (
+		guard: () => { canLoad(route: any): Promise<boolean> },
+	) => {
+		it('forgets an order that is no longer its own and goes home (T-3089)', async () => {
+			for (const message of [
+				'Not allowed: this is not your order',
+				"Order with id 'o1' does not exists!",
+			]) {
+				withRefusedOrder(message);
+				expect(await guard().canLoad(route)).toBe(false);
+				expect(store.orderId).toBeNull();
+				expect(router.navigateByUrl).toHaveBeenLastCalledWith(
+					'/main/home',
+				);
+			}
+		});
+
+		it('keeps the order on any other error', async () => {
+			withRefusedOrder('disconnected: transport close');
+			await expect(guard().canLoad(route)).rejects.toThrow(
+				/disconnected/,
+			);
+			expect(store.orderId).toBe('o1');
+		});
+	};
+
 	it('AuthGuard sends a logged-out carrier to /login', async () => {
 		const guard = new AuthGuard(store as any, router as any);
 
@@ -55,7 +88,7 @@ describe('Carrier route guards', () => {
 		store.orderId = 'o1';
 		expect(await guard.canLoad(route)).toBe(false);
 		expect(router.navigateByUrl).toHaveBeenCalledWith(
-			'/main/drive-to-warehouse'
+			'/main/drive-to-warehouse',
 		);
 	});
 
@@ -64,7 +97,7 @@ describe('Carrier route guards', () => {
 			new DriveToWarehouseModuleGuard(
 				store as any,
 				router as any,
-				orderRouter as any
+				orderRouter as any,
 			);
 
 		it('without an order goes home', async () => {
@@ -85,7 +118,7 @@ describe('Carrier route guards', () => {
 			withOrder(OrderCarrierStatus.CarrierPickedUpOrder);
 			expect(await guard().canLoad(route)).toBe(false);
 			expect(router.navigateByUrl).toHaveBeenCalledWith(
-				'/main/starting-delivery'
+				'/main/starting-delivery',
 			);
 		});
 
@@ -94,6 +127,8 @@ describe('Carrier route guards', () => {
 			store.driveToWarehouseFrom = 'delivery';
 			expect(await guard().canLoad(route)).toBe(true);
 		});
+
+		forgetsAnOrderNoLongerItsOwn(guard);
 	});
 
 	describe('starting-delivery', () => {
@@ -101,7 +136,7 @@ describe('Carrier route guards', () => {
 			new StartingDeliveryModuleGuard(
 				store as any,
 				router as any,
-				orderRouter as any
+				orderRouter as any,
 			);
 
 		it('without an order goes home', async () => {
@@ -119,10 +154,13 @@ describe('Carrier route guards', () => {
 			expect(await guard().canLoad(route)).toBe(false);
 			expect(router.navigateByUrl).toHaveBeenCalledWith('/main/delivery');
 		});
+
+		forgetsAnOrderNoLongerItsOwn(guard);
 	});
 
 	describe('delivery', () => {
-		const guard = () => new DeliveryModuleGuard(store as any, router as any);
+		const guard = () =>
+			new DeliveryModuleGuard(store as any, router as any);
 
 		it('without an order goes home', async () => {
 			expect(await guard().canLoad(route)).toBe(false);
@@ -139,7 +177,7 @@ describe('Carrier route guards', () => {
 			store.driveToWarehouseFrom = 'delivery';
 			expect(await guard().canLoad(route)).toBe(false);
 			expect(router.navigateByUrl).toHaveBeenCalledWith(
-				'/main/drive-to-warehouse'
+				'/main/drive-to-warehouse',
 			);
 		});
 	});

@@ -49,6 +49,7 @@ import Warehouse, {
 	WithFullProducts,
 } from '@modules/server.common/entities/Warehouse';
 import OrderStatus from '@modules/server.common/enums/OrderStatus';
+import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import User from '@modules/server.common/entities/User';
 import { ProductsService } from '../../services/products';
 import { defer, from, Observable } from 'rxjs';
@@ -56,6 +57,7 @@ import {
 	assertOrderAccess,
 	ORDER_CUSTOMER_ONLY,
 	ORDER_PARTIES,
+	ORDER_NOT_ALLOWED_MESSAGE,
 	ORDER_READERS,
 	OrderParties,
 } from '../../helpers/orderAccess';
@@ -290,40 +292,82 @@ export class OrdersService extends DBService<Order>
 		);
 	}
 
-	/** Whether the login of the call may read the order (see `get`). */
+	/**
+	 * Whether the login of the call may read the order (see `get`). Only a
+	 * refusal ends the stream: a lookup that failed (the database) is passed
+	 * on as an error, so a carrier is not told it lost an order it still has.
+	 */
 	private async _mayRead(order: Order | null): Promise<boolean> {
 		try {
 			await this._assertMayRead(order);
 			return true;
-		} catch {
-			return false;
+		} catch (err) {
+			if ((err as Error)?.message === ORDER_NOT_ALLOWED_MESSAGE) {
+				return false;
+			}
+
+			throw err;
 		}
 	}
 
 	/**
 	 * Throws unless the login may read the order: see ORDER_READERS, and an
-	 * order without a carrier (offered for work) for a carrier login whose
+	 * order offered for work (`_isOfferedForWork`) for a carrier login whose
 	 * carrier takes new orders (not blocked, inactive or deleted: the work
 	 * lists refuse it too, GeoLocationsOrdersService).
 	 */
 	private async _assertMayRead(order: Order | null): Promise<void> {
-		const actor = TenantContext.actor();
+		try {
+			// its customer, its store, its assigned carrier, admins: no lookup
+			assertOrderAccess(order, ORDER_READERS);
+			return;
+		} catch (refused) {
+			const actor = TenantContext.actor();
 
-		if (
-			actor?.role === 'carrier' &&
-			order != null &&
-			!order.isDeleted &&
-			!order.isCancelled &&
-			order.carrierId == null
-		) {
-			const carrier = await this.carriersService.getCurrent(actor.id);
-
-			if (!carrierLoginTakesNoNewOrders(carrier)) {
-				return;
+			if (
+				actor?.role !== 'carrier' ||
+				order == null ||
+				!(await this._isOfferedForWork(order)) ||
+				carrierLoginTakesNoNewOrders(
+					await this.carriersService.getCurrent(actor.id)
+				)
+			) {
+				throw refused;
 			}
 		}
+	}
 
-		assertOrderAccess(order, ORDER_READERS);
+	/**
+	 * Whether carriers are offered the order for work, as the carrier app's
+	 * work list offers it (GeoLocationsOrdersService.getOrdersForWork) and
+	 * CarriersOrdersService.selectedForDelivery lets a carrier login take it:
+	 * a delivery order, not cancelled, that its active store packed, which has
+	 * no carrier yet or, in a store where carriers compete, was only selected
+	 * by one. Any other order (not packed yet, takeaway, picked up, of an
+	 * inactive store) is no carrier's to read but its own carrier's.
+	 */
+	private async _isOfferedForWork(order: Order): Promise<boolean> {
+		const competing =
+			order.carrierStatus === OrderCarrierStatus.CarrierSelectedOrder;
+
+		if (
+			order.isDeleted ||
+			order.isCancelled ||
+			order.orderType !== DeliveryType.Delivery ||
+			order.warehouseStatus !== OrderWarehouseStatus.PackagingFinished ||
+			(order.carrierStatus !== OrderCarrierStatus.NoCarrier && !competing)
+		) {
+			return false;
+		}
+
+		const store = await this.warehousesService.getCurrent(order.warehouseId);
+
+		return (
+			store != null &&
+			store.isActive === true &&
+			!store.isDeleted &&
+			(!competing || store.carrierCompetition === true)
+		);
 	}
 
 	/** `_throwIfNotExists` for reads: the order must be readable for the login (see `get`). */

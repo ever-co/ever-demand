@@ -13,6 +13,7 @@ import { firstValueFrom, Subject } from 'rxjs';
 import { NavController } from '@ionic/angular/nav-controller';
 import { environment } from '../../../environments/environment';
 import { TranslateService } from '@ngx-translate/core';
+import { isOrderNoLongerOpen } from '../../../services/order-no-longer-open';
 
 @Component({
 	standalone: false,
@@ -110,40 +111,52 @@ export class GetProductPage implements OnDestroy {
 				populateWarehouse: true,
 			})
 			.pipe(takeUntil(this.destroy$))
-			.subscribe((o) => {
-				this.orderCarrierCompetition =
-					o.warehouse['carrierCompetition'];
+			.subscribe({
+				// the server ends (or refuses) the stream once the order is no
+				// longer this carrier's (another carrier picked it up first,
+				// T-3089): its only button goes back to the work list. (Leaving
+				// the page completes it too, which changes nothing then.)
+				error: (err) => {
+					if (isOrderNoLongerOpen(err)) {
+						this.isTakenFromAnotherCarrier = true;
+					}
+				},
+				complete: () => (this.isTakenFromAnotherCarrier = true),
+				next: (o) => {
+					this.orderCarrierCompetition =
+						o.warehouse['carrierCompetition'];
 
-				this.isTakenFromAnotherCarrier =
-					!!o.carrierId &&
-					o.carrierId !== this.carrier._id &&
-					o.carrierStatus >
-						(this.orderCarrierCompetition
-							? OrderCarrierStatus.CarrierSelectedOrder
-							: OrderCarrierStatus.NoCarrier);
+					this.isTakenFromAnotherCarrier =
+						!!o.carrierId &&
+						o.carrierId !== this.carrier._id &&
+						o.carrierStatus >
+							(this.orderCarrierCompetition
+								? OrderCarrierStatus.CarrierSelectedOrder
+								: OrderCarrierStatus.NoCarrier);
 
-				this.selectedOrder = o;
-				this.store.selectedOrder = o;
-				this.disabledButtons = false;
-				const imageUrls = [];
-				const titles = [];
-				this.selectedOrder.products.forEach((x) => {
-					x.product.images.forEach((x) => {
-						if (x.locale.match(this.productsLocale)) {
-							imageUrls.push(x.url);
-						}
+					this.selectedOrder = o;
+					this.store.selectedOrder = o;
+					this.disabledButtons = false;
+					const imageUrls = [];
+					const titles = [];
+					this.selectedOrder.products.forEach((x) => {
+						x.product.images.forEach((x) => {
+							if (x.locale.match(this.productsLocale)) {
+								imageUrls.push(x.url);
+							}
+						});
 					});
-				});
-				this.selectedOrder.products.forEach((x) => {
-					x.product.title.forEach((x) => {
-						if (x.locale.match(this.productsLocale)) {
-							titles.push(x.value);
-						}
+					this.selectedOrder.products.forEach((x) => {
+						x.product.title.forEach((x) => {
+							if (x.locale.match(this.productsLocale)) {
+								titles.push(x.value);
+							}
+						});
 					});
-				});
 
-				this.selectedProductImages = imageUrls;
-				this.selectedProductTitles = titles;
+					this.selectedProductImages = imageUrls;
+					this.selectedProductTitles = titles;
+				},
 			});
 	}
 

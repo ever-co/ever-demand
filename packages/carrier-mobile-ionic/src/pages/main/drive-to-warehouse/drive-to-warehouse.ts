@@ -24,6 +24,7 @@ import { Platform } from '@ionic/angular/platform';
 import { getIdFromTheDate } from '@modules/server.common/utils';
 import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
+import { isOrderNoLongerOpen } from '../../../services/order-no-longer-open';
 
 @Component({
 	standalone: false,
@@ -96,50 +97,67 @@ export class DriveToWarehousePage implements OnInit {
 						.get(orderId, {
 							populateWarehouse: true,
 						})
-						.subscribe((order) => {
-							this.orderCarrierCompetition =
-								order.warehouse['carrierCompetition'];
+						.subscribe({
+							// the server ends (or refuses) the stream once the
+							// order is no longer this carrier's to follow: another
+							// carrier took it, or it is no longer offered (T-3089)
+							error: (err) => {
+								if (isOrderNoLongerOpen(err)) {
+									this.orderNoLongerOpen();
+								}
+							},
+							complete: () => this.orderNoLongerOpen(),
+							next: (order) => {
+								this.orderCarrierCompetition =
+									order.warehouse['carrierCompetition'];
 
-							this.isTakenFromAnotherCarrier =
-								!!order.carrierId &&
-								order.carrierId !== this.carrier._id &&
-								order.carrierStatus >
-									(this.orderCarrierCompetition
-										? OrderCarrierStatus.CarrierSelectedOrder
-										: OrderCarrierStatus.NoCarrier);
+								this.isTakenFromAnotherCarrier =
+									!!order.carrierId &&
+									order.carrierId !== this.carrier._id &&
+									order.carrierStatus >
+										(this.orderCarrierCompetition
+											? OrderCarrierStatus.CarrierSelectedOrder
+											: OrderCarrierStatus.NoCarrier);
 
-							this.selectedOrder = order;
-							this.store.selectedOrder = order;
-							this.selectedOrderID = getIdFromTheDate(order);
+								this.selectedOrder = order;
+								this.store.selectedOrder = order;
+								this.selectedOrderID = getIdFromTheDate(order);
 
-							if (!this.orderCarrierCompetition) {
-								this.workTaken =
-									order.carrierStatus !==
-									OrderCarrierStatus.NoCarrier;
-							}
+								if (!this.orderCarrierCompetition) {
+									this.workTaken =
+										order.carrierStatus !==
+										OrderCarrierStatus.NoCarrier;
+								}
 
-							const origin = {
-								lat: position.coords.latitude,
-								lng: position.coords.longitude,
-							};
+								const origin = {
+									lat: position.coords.latitude,
+									lng: position.coords.longitude,
+								};
 
-							const merchantGeo = order.warehouse['geoLocation'];
+								const merchantGeo =
+									order.warehouse['geoLocation'];
 
-							this.carrierUserDistance = Utils.getDistance(
-								merchantGeo,
-								dbGeoInput as GeoLocation,
-							).toFixed(2);
+								this.carrierUserDistance = Utils.getDistance(
+									merchantGeo,
+									dbGeoInput as GeoLocation,
+								).toFixed(2);
 
-							const destination = {
-								lat: merchantGeo.loc.coordinates[1],
-								lng: merchantGeo.loc.coordinates[0],
-							};
+								const destination = {
+									lat: merchantGeo.loc.coordinates[1],
+									lng: merchantGeo.loc.coordinates[0],
+								};
 
-							this.carrierMap.setCenter(origin);
-							this.carrierMap.drawRoute(origin, destination);
+								this.carrierMap.setCenter(origin);
+								this.carrierMap.drawRoute(origin, destination);
+							},
 						});
 				}
 			});
+	}
+
+	/** Shows the order as taken: its only button goes back to the work list. */
+	private orderNoLongerOpen() {
+		this.isTakenFromAnotherCarrier = true;
 	}
 
 	async takeWork() {

@@ -1384,12 +1384,14 @@ describe('multi-tenant isolation', () => {
 					activeOnly: false,
 				},
 			);
-			const ownOrder = await pyroA.observe<any>(
+			// following an order takes a login (T-3089): A's owner
+			const ownerA = new PyroClient({ token: A.token });
+			const ownOrder = await ownerA.observe<any>(
 				'order',
 				'get',
 				A.orderId,
 			);
-			const foreignOrder = await pyroA.observe<any>(
+			const foreignOrder = await ownerA.observe<any>(
 				'order',
 				'get',
 				B.orderId,
@@ -1437,6 +1439,7 @@ describe('multi-tenant isolation', () => {
 			near.unsubscribe();
 			ownOrder.unsubscribe();
 			foreignOrder.unsubscribe();
+			ownerA.close();
 		});
 
 		it('creates records in the tenant of the socket', async () => {

@@ -155,8 +155,10 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 		return { id: user._id, token };
 	}
 
-	async function storeLogin(): Promise<Login & { productId: string }> {
-		const store = await createWarehouse();
+	async function storeLogin(
+		overrides: Record<string, unknown> = {},
+	): Promise<Login & { productId: string }> {
+		const store = await createWarehouse(undefined, overrides);
 		const product = await createProduct();
 		await addProductToWarehouse(store.id, product.id, 100, 1200);
 		const { warehouseLogin } = await gqlData(
@@ -287,7 +289,9 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 		});
 
 		it('lets a carrier open an order offered for work (no carrier yet), as the carrier app does before it takes it', async () => {
+			// offered: a delivery order its store packed (GeoLocationsOrdersService)
 			const orderId = await orderOfA();
+			await staff.call('order', 'updateWarehouseStatus', orderId, PACKAGING_FINISHED);
 
 			for (const [who, client] of [
 				['C1', asC1],
@@ -304,16 +308,60 @@ describe('orders: the customer, the store, the assigned carrier or an admin only
 			expect((await read(asS2, orderId)).error).toMatch(REFUSED);
 		});
 
+		it('gives a carrier no order the work lists do not offer: not packed yet, or a takeaway order', async () => {
+			const unpacked = await orderOfA();
+			const takeaway = (
+				await asA.call('warehouse-orders', 'create', {
+					warehouseId: S1.id,
+					userId: A.id,
+					orderType: 1,
+					products: [{ productId: productS1, count: 1 }],
+				})
+			)._id;
+			await staff.call('order', 'updateWarehouseStatus', takeaway, PACKAGING_FINISHED);
+
+			for (const orderId of [unpacked, takeaway]) {
+				expect((await read(asC2, orderId)).error).toMatch(REFUSED);
+				// its customer and store still read it
+				expect((await read(asA, orderId)).error).toBeUndefined();
+				expect((await read(asS1, orderId)).error).toBeUndefined();
+			}
+		});
+
+		it('lets a competing carrier open an order another carrier selected where carriers compete, and take it', async () => {
+			const store = await storeLogin({ carrierCompetition: true });
+			const orderId = (
+				await asA.call('warehouse-orders', 'create', {
+					warehouseId: store.id,
+					userId: A.id,
+					products: [{ productId: store.productId, count: 1 }],
+				})
+			)._id;
+			await staff.call('order', 'updateWarehouseStatus', orderId, PACKAGING_FINISHED);
+			await asC1.call('carrier-orders', 'selectedForDelivery', C1.id, [orderId]);
+
+			// still offered to C2 (the carrier app opens it, then "got product")
+			const { value, error } = await read(asC2, orderId);
+			expect(error).toBeUndefined();
+			expect(value._id).toBe(orderId);
+
+			await asC2.call('carrier-orders', 'selectedForDelivery', C2.id, [orderId], true);
+
+			// C2 picked it up: C1 reads it no more
+			expect((await read(asC1, orderId)).error).toMatch(REFUSED);
+			expect((await read(asC2, orderId)).value._id).toBe(orderId);
+		});
+
 		it('ends the stream of a carrier when another carrier takes the order, with no later version', async () => {
 			const orderId = await orderOfA();
+			await staff.call('order', 'updateWarehouseStatus', orderId, PACKAGING_FINISHED);
 
-			// C2 follows the offered order, then C1 takes it (the store packed it)
+			// C2 follows the offered order, then C1 takes it
 			const stream = await asC2.observe('order', 'get', orderId);
 			try {
 				await stream.next((o) => o?._id === orderId);
 				const seen = stream.values.length;
 
-				await staff.call('order', 'updateWarehouseStatus', orderId, PACKAGING_FINISHED);
 				await staff.call('carrier-orders', 'selectedForDelivery', C1.id, [orderId]);
 				await new Promise((resolve) => setTimeout(resolve, 1000));
 
