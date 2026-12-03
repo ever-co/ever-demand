@@ -99,20 +99,25 @@ describe('a merchant saving a product while orders take its stock', () => {
 
 		// order calls need the customer's login (T-3089)
 		const signup = new PyroClient();
-		const { user, token } = await signup.call<{
-			user: { _id: string };
-			token: string;
-		}>('user-auth', 'registerWithToken', {
-			user: {
-				email: `stock_${unique()}@example.com`,
-				firstName: 'Stock',
-				lastName: 'Customer',
-				apartment: '1',
-				geoLocation: geoLocation(),
-			},
-			password: 'stock-password',
-		});
-		signup.close();
+		let registered: { user: { _id: string }; token: string };
+		try {
+			registered = await signup.call<{
+				user: { _id: string };
+				token: string;
+			}>('user-auth', 'registerWithToken', {
+				user: {
+					email: `stock_${unique()}@example.com`,
+					firstName: 'Stock',
+					lastName: 'Customer',
+					apartment: '1',
+					geoLocation: geoLocation(),
+				},
+				password: 'stock-password',
+			});
+		} finally {
+			signup.close();
+		}
+		const { user, token } = registered;
 
 		customerId = user._id;
 		shop = new PyroClient({ token });

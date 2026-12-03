@@ -114,20 +114,25 @@ describe('saving store settings or removing store products while orders take sto
 
 		// order calls need the customer's login (T-3089)
 		const signup = new PyroClient();
-		const { user, token } = await signup.call<{
-			user: { _id: string };
-			token: string;
-		}>('user-auth', 'registerWithToken', {
-			user: {
-				email: `store_save_${unique()}@example.com`,
-				firstName: 'Store',
-				lastName: 'Customer',
-				apartment: '1',
-				geoLocation: geoLocation(),
-			},
-			password: 'store-save-password',
-		});
-		signup.close();
+		let registered: { user: { _id: string }; token: string };
+		try {
+			registered = await signup.call<{
+				user: { _id: string };
+				token: string;
+			}>('user-auth', 'registerWithToken', {
+				user: {
+					email: `store_save_${unique()}@example.com`,
+					firstName: 'Store',
+					lastName: 'Customer',
+					apartment: '1',
+					geoLocation: geoLocation(),
+				},
+				password: 'store-save-password',
+			});
+		} finally {
+			signup.close();
+		}
+		const { user, token } = registered;
 
 		customerId = user._id;
 		shop = new PyroClient({ token });

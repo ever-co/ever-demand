@@ -123,20 +123,25 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 			// order calls need the customer's login (T-3089), which the shop
 			// gets at registration
 			const signup = new PyroClient();
-			const { user, token } = await signup.call<{
-				user: { _id: string };
-				token: string;
-			}>('user-auth', 'registerWithToken', {
-				user: {
-					email: `race_${unique()}@example.com`,
-					firstName: 'Race',
-					lastName: `Customer ${i}`,
-					apartment: String(i + 1),
-					geoLocation: geoLocation(),
-				},
-				password: 'race-password',
-			});
-			signup.close();
+			let registered: { user: { _id: string }; token: string };
+			try {
+				registered = await signup.call<{
+					user: { _id: string };
+					token: string;
+				}>('user-auth', 'registerWithToken', {
+					user: {
+						email: `race_${unique()}@example.com`,
+						firstName: 'Race',
+						lastName: `Customer ${i}`,
+						apartment: String(i + 1),
+						geoLocation: geoLocation(),
+					},
+					password: 'race-password',
+				});
+			} finally {
+				signup.close();
+			}
+			const { user, token } = registered;
 
 			shops.push(new PyroClient({ token }));
 			customerIds.push(user._id);
