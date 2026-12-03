@@ -255,7 +255,7 @@ describe('app start', () => {
 
 	it('a stored user id without a token (a session from before customers got one) is forgotten without a call', async () => {
 		jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const get = jest.fn(() => of({ id: 'user-1' }));
+		const get = jest.fn(() => of(fx.user));
 		const services = createTestServices({ routers: createMockRouters({ user: { get } }) });
 		const store = storeWith({ userId: 'user-1' });
 		await expect(verifyUser(services, store)).resolves.toBe(false);

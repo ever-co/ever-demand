@@ -54,9 +54,13 @@ describe('auth', () => {
 		expect(getUser()).toEqual({});
 		expect(isLoggedIn()).toBe(false);
 
+		// an id without the login token (saved before the shops got one) is not enough
 		setUser({ id: 'u1' });
+		expect(isLoggedIn()).toBe(false);
 
-		expect(getUser()).toEqual({ id: 'u1' });
+		setUser({ id: 'u1', token: 'jwt' });
+
+		expect(getUser()).toEqual({ id: 'u1', token: 'jwt' });
 		expect(isLoggedIn()).toBe(true);
 	});
 

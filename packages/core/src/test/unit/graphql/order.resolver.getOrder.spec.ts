@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 // Keep the heavy service graph (mongoose models, env, router wiring) out of
 // this unit test: getOrder runs against a stub orders service.
@@ -77,6 +77,32 @@ describe('OrderResolver.getOrder: a customer login reads its own orders only (T-
 		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
 			/this is not your order/,
 		);
+	});
+
+	it('refuses a customer login on an order id the service does not know, with the same error', async () => {
+		const orders = {
+			get: jest.fn(() =>
+				throwError(
+					() => new Error("Order with id 'o1' does not exists!"),
+				),
+			),
+		} as any;
+		resolver = new OrderResolver(
+			orders,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+		);
+
+		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
+			/this is not your order/,
+		);
+		// staff keep the service's answer
+		await expect(
+			as({ id: 'a', role: 'admin', tenantRole: 'staff' }),
+		).rejects.toThrow(/does not exists/);
 	});
 
 	it.each([

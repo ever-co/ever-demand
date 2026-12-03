@@ -62,12 +62,16 @@ export async function pyro<T = any>(
 	}
 }
 
-/** Registers a customer at the default location, like "invite by location" does. */
+/**
+ * Registers a customer at the default location, like "invite by location" does, with the login
+ * token the shop keeps (customer data needs it, T-3084).
+ */
 export async function registerCustomer(): Promise<{
 	_id: string;
 	id?: string;
+	token: string;
 }> {
-	return pyro('user-auth', 'register', {
+	const { user, token } = await pyro('user-auth', 'registerWithToken', {
 		user: {
 			apartment: '3',
 			geoLocation: {
@@ -80,6 +84,7 @@ export async function registerCustomer(): Promise<{
 			},
 		},
 	});
+	return { ...user, token };
 }
 
 /** Products the feed would show at the default location (delivery or takeaway). */

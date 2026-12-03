@@ -75,11 +75,13 @@ const Provider = ({ children }: { children?: ReactNode }) => {
 		}
 	}, [coordinates]);
 
-	const userId = auth.getUser().id;
+	const signedUp = auth.isLoggedIn();
 
 	useEffect(() => {
-		// The shop is for signed-up customers: the sign-up asks for the address first
-		if (!userId && !window.location.pathname.startsWith('/login')) {
+		// The shop is for signed-up customers: the sign-up asks for the address first. A customer
+		// saved without a login token (before the shops got one) can no longer read or order
+		// anything (T-3084): it signs up again too.
+		if (!signedUp && !window.location.pathname.startsWith('/login')) {
 			navigate('/login');
 		}
 	});

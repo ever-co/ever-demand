@@ -16,6 +16,7 @@ import { ObjectId } from 'mongodb';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseStatus';
 import Logger from 'bunyan';
+import { storeOfLogin } from '../../helpers/storeCustomer';
 
 /**
  * Customers Orders Service
@@ -50,13 +51,17 @@ export class UsersOrdersService implements IUserOrdersRouter, IService {
 	 */
 	@observableListener()
 	get(userId: User['id']): Observable<Order[]> {
+		// a store login (the merchant app) sees the customer's orders at its
+		// own store only (T-3084); read now, in the context of the call
+		const storeId = storeOfLogin();
+
 		return concat(
 			of(null),
 			this.ordersService.existence.pipe(
 				filter((e) => this._shouldPull(userId, e)),
 				share()
 			)
-		).pipe(exhaustMap(() => this.getCurrent(userId)));
+		).pipe(exhaustMap(() => this.getCurrent(userId, storeId)));
 	}
 
 	/**
@@ -64,12 +69,14 @@ export class UsersOrdersService implements IUserOrdersRouter, IService {
 	 * TODO: add paging
 	 *
 	 * @param {string} userId
+	 * @param {string} [warehouseId] only the orders at this store
 	 * @returns {Promise<Order[]>}
 	 * @memberof UsersOrdersService
 	 */
-	async getCurrent(userId: string): Promise<Order[]> {
+	async getCurrent(userId: string, warehouseId?: string): Promise<Order[]> {
 		const orders = await this.ordersService.find({
 			'user._id': new mongoose.Types.ObjectId(userId),
+			...(warehouseId === undefined ? {} : { warehouse: warehouseId }),
 			isDeleted: { $eq: false },
 		});
 

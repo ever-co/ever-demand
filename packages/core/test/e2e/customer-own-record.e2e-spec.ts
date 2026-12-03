@@ -34,6 +34,7 @@ describe('customer data: the customer or an admin only', () => {
 	let B: Customer;
 	let adminToken: string;
 	let warehouseId: string;
+	let storeUsername: string;
 	let productId: string;
 	let orderOfA: string;
 
@@ -143,7 +144,9 @@ describe('customer data: the customer or an admin only', () => {
 		asA = new PyroClient({ token: A.token });
 		asB = new PyroClient({ token: B.token });
 
-		warehouseId = (await createWarehouse()).id;
+		const store = await createWarehouse();
+		warehouseId = store.id;
+		storeUsername = store.username;
 		productId = (await createProduct()).id;
 		await addProductToWarehouse(warehouseId, productId, 10, 1200);
 
@@ -223,6 +226,60 @@ describe('customer data: the customer or an admin only', () => {
 				for (const [name, run] of Object.entries(socketOps(asAdmin, customer.id))) {
 					expect([name, await run()]).toEqual([name, 'allowed']);
 				}
+			}
+		});
+
+		it('lets a store login edit and list a customer only with an order at its store', async () => {
+			const storeLogin = async (username: string) =>
+				(
+					await gqlData(
+						`mutation L($u: String!) { warehouseLogin(username: $u, password: "store-password") { token } }`,
+						{ u: username },
+						ANONYMOUS,
+					)
+				).warehouseLogin.token as string;
+
+			// A has an order at this store (orderOfA); B has none there
+			const asStore = new PyroClient({ token: await storeLogin(storeUsername) });
+			// a store without any order of A or B
+			const otherStore = await createWarehouse();
+			const asOtherStore = new PyroClient({
+				token: await storeLogin(otherStore.username),
+			});
+
+			try {
+				// the merchant app: its customer's orders at its store, and edits
+				const orders = await firstOf(asStore, 'user-orders', 'get', A.id);
+				expect(orders.map((o) => o._id)).toContain(orderOfA);
+				expect(orders.every((o) => o.warehouse === warehouseId)).toBe(true);
+
+				await asStore.call('user', 'updateUser', A.id, { apartment: '77' });
+				expect((await record(A.id)).apartment).toBe('77');
+
+				// not a customer of the store: nothing to list, nothing to change
+				expect(await firstOf(asOtherStore, 'user-orders', 'get', A.id)).toEqual([]);
+
+				for (const [client, customer] of [
+					[asOtherStore, A],
+					[asStore, B],
+				] as [PyroClient, Customer][]) {
+					const email = `store_set_${unique()}@example.com`;
+					expect(
+						await outcome(
+							client.call('user', 'updateUser', customer.id, {
+								apartment: '88',
+								email,
+							}),
+						),
+					).toBe('refused');
+
+					const stored = await record(customer.id);
+					expect(stored.apartment).not.toBe('88');
+					expect(stored.email).not.toBe(email);
+				}
+			} finally {
+				asStore.close();
+				asOtherStore.close();
 			}
 		});
 
@@ -352,6 +409,10 @@ describe('customer data: the customer or an admin only', () => {
 			const foreign = await gql(getOrder, { id: orderOfA }, B.token);
 			expect(foreign.errors?.[0]?.message).toMatch(/Not allowed/);
 			expect(foreign.data?.getOrder ?? null).toBeNull();
+
+			// the same answer for an order id that is not there: no existence check
+			const missing = await gql(getOrder, { id: '0'.repeat(24) }, B.token);
+			expect(missing.errors?.[0]?.message).toBe(foreign.errors?.[0]?.message);
 		});
 
 		it("lets an admin read and change both customers' data and order for both", async () => {

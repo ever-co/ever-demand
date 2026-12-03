@@ -271,8 +271,10 @@ login token (role `user`) at registration (`registerUserWithToken` / `user-auth.
 - **Still open (follow-up).** The socket order listeners the shops call by order id (`order.*`, and
   `warehouse-orders.create` / `addMore` / `createByProductType` / `cancel` / `userComplete` without a login) have no
   customer id argument to check; they need the same order-owner check in `OrdersService` / `WarehousesOrdersService`
-  and the shops' tokens on every call. A store login may act on any customer of its tenant (not only its own
-  customers).
+  and the shops' tokens on every call.
+- **Store logins.** `user.updateUser` and `user-orders.get` are for the customers of the store only: `updateUser`
+  refuses a customer without an order at the store of the login and `user-orders.get` lists the orders at that store
+  only (`helpers/storeCustomer.ts`).
 
 ## 6. Signup, onboarding and the admin app
 

@@ -103,9 +103,17 @@ test.describe('shop web: sign-up, order and orders', () => {
 		await expect(page).toHaveURL(/\/products$/);
 	});
 
+	/** A signed-up customer's session: its id and its login token. */
+	async function asCustomer(page: Page) {
+		const customer = await registerCustomer();
+		await page.addInitScript(({ id, token }) => {
+			localStorage.setItem('_userId', id);
+			localStorage.setItem('token', token);
+		}, customer);
+	}
+
 	test('a new customer has no orders', async ({ page }) => {
-		const userId = await registerCustomer();
-		await page.addInitScript((id) => localStorage.setItem('_userId', id), userId);
+		await asCustomer(page);
 
 		await openShop(page, '/orders');
 
@@ -114,8 +122,7 @@ test.describe('shop web: sign-up, order and orders', () => {
 	});
 
 	test('the address form is not shown again to a signed-up customer', async ({ page }) => {
-		const userId = await registerCustomer();
-		await page.addInitScript((id) => localStorage.setItem('_userId', id), userId);
+		await asCustomer(page);
 
 		await openShop(page, '/login/byLocation');
 

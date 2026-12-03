@@ -75,8 +75,10 @@ const ownCustomer = {
 };
 /**
  * like ownCustomer, and store logins too: the merchant app lists the orders
- * of its customers and edits a customer (store logins are not limited to the
- * customers of their store here)
+ * of its customers and edits a customer. The customer id is any customer of
+ * the tenant here; the listeners tie it to the store of the login
+ * (helpers/storeCustomer.ts): `user.updateUser` refuses a customer without an
+ * order at that store, `user-orders.get` lists that store's orders only.
  */
 const ownCustomerOrStore = {
 	roles: ['admin', 'warehouse', 'user'] as any,

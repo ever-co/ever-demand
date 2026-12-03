@@ -30,13 +30,14 @@ test.describe('shop-mobile flows (needs the API)', () => {
 		invitesOn = (await pyro('invite', 'getInvitesSettings')).isEnabled;
 	});
 
-	/** Seeds a registered customer at the default location. */
+	/** Seeds a registered customer at the default location, with its login token. */
 	const asCustomer = async (page: Page) => {
 		const user = await registerCustomer();
 		const userId = user._id ?? user.id;
 		expect(userId).toBeTruthy();
-		await seedStorage(page, { _userId: String(userId) });
-		return String(userId);
+		expect(user.token).toBeTruthy();
+		await seedStorage(page, { _userId: String(userId), token: user.token });
+		return { userId: String(userId), token: user.token };
 	};
 
 	const buyButtons = (page: Page | Locator) =>
@@ -182,7 +183,7 @@ test.describe('shop-mobile flows (needs the API)', () => {
 			(await productsNearSofia()).length === 0,
 			'no products near the default location',
 		);
-		await asCustomer(page);
+		const { token } = await asCustomer(page);
 
 		await page.goto('/products');
 		await buyButtons(page).first().click();
@@ -206,9 +207,11 @@ test.describe('shop-mobile flows (needs the API)', () => {
 			.poll(() => page.evaluate(() => localStorage.getItem('_orderId')))
 			.toBeNull();
 
+		// an order is read by its customer (or an admin), T-3084
 		const { data } = await gql(
 			'query ($id: String!) { getOrder(id: $id) { id isCancelled } }',
 			{ id: orderId },
+			token,
 		);
 		expect(data?.getOrder?.isCancelled).toBe(true);
 	});
