@@ -2094,7 +2094,7 @@ export class OrdersService extends DBService<Order>
 		// a store login reads its own store only (T-3096)
 		assertOwnStore(storeId);
 
-		const order = await this.Model.find({
+		const orders = await this.Model.find({
 			isDeleted: false,
 			isCancelled: false,
 			warehouse: storeId,
@@ -2110,7 +2110,9 @@ export class OrdersService extends DBService<Order>
 			.lean()
 			.exec();
 
-		return order;
+		// lean documents have no `id` (the GraphQL `Order.id` is not nullable):
+		// `new Order()` derives it from `_id`, like the other order queries
+		return orders.map((o) => new Order(o as any));
 	}
 
 	private _getOrderTotalPrice(order: Order): number {

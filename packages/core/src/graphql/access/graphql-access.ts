@@ -311,8 +311,9 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	// a store login passes its own store id only (assertOwnStore, T-3096)
 	getStoreCustomers: store,
 	countStoreCustomers: store,
-	getCountExistingCustomers: store,
-	getCountExistingCustomersToday: store,
+	// customer counts of every store: the admin dashboard only
+	getCountExistingCustomers: admin,
+	getCountExistingCustomersToday: admin,
 	getCountOfMerchants: store,
 	hasExistingStores: store,
 	nearbyStores: store,

@@ -9,13 +9,18 @@ jest.mock('@pyro/io', () => ({
 jest.mock('../../helpers/Log', () => ({
 	createEverLogger: () => ({}),
 }));
-jest.mock('@pyro/db-server/model', () => ({ getModel: () => ({}) }));
+const mockUserFind = jest.fn();
+jest.mock('@pyro/db-server/model', () => ({
+	getModel: () => ({ find: mockUserFind }),
+}));
 jest.mock('../orders', () => ({ OrdersService: class {} }));
 jest.mock('./WarehousesOrdersService', () => ({
 	WarehousesOrdersService: class {},
 }));
 jest.mock('./WarehousesService', () => ({ WarehousesService: class {} }));
 
+import { NEVER } from 'rxjs';
+import User from '@modules/server.common/entities/User';
 import { TenantContext } from '../../tenant/tenant-context';
 import type { TenantCtx } from '../../tenant/tenant-context';
 import { WarehousesUsersService } from './WarehousesUsersService';
@@ -40,6 +45,7 @@ describe('WarehousesUsersService store ownership', () => {
 		throwIfNotExists = jest.fn(async () => {
 			throw Error('store lookup reached');
 		});
+		mockUserFind.mockReset();
 
 		service = new WarehousesUsersService(
 			{ getExistence } as any,
@@ -91,5 +97,60 @@ describe('WarehousesUsersService store ownership', () => {
 			as(admin, () => service.getPromise('storeB')),
 		).rejects.toThrow('store lookup reached');
 		expect(throwIfNotExists).toHaveBeenLastCalledWith('storeB');
+	});
+
+	describe('the customers list', () => {
+		const idA = '0000000000000000000000a1';
+		const idB = '0000000000000000000000b2';
+
+		/** orders hold the customer ids, the users collection the customers */
+		function stubReads(orderUserIds: string[], users: object[]) {
+			distinct.mockReturnValue({ exec: async () => orderUserIds });
+			mockUserFind.mockReturnValue({
+				lean: () => ({ exec: async () => users }),
+			});
+			getExistence.mockReturnValue(NEVER);
+			throwIfNotExists.mockResolvedValue(undefined);
+		}
+
+		it("lists the store's customers as User objects, for the store and for an admin", async () => {
+			stubReads(
+				[idA, idB],
+				[
+					{ _id: idA, firstName: 'Ann' },
+					{ _id: idB, firstName: 'Bob' },
+				],
+			);
+
+			for (const [actor, id] of [
+				[storeA, 'storeA'],
+				[admin, 'storeB'],
+			] as const) {
+				const users = await as(actor, () => service.getPromise(id));
+
+				expect(users.every((u) => u instanceof User)).toBe(true);
+				expect(users.map((u) => u.id)).toEqual([idA, idB]);
+				expect(users.map((u) => u.firstName)).toEqual(['Ann', 'Bob']);
+			}
+
+			expect(distinct).toHaveBeenLastCalledWith('user._id', {
+				warehouse: 'storeB',
+				isDeleted: { $eq: false },
+			});
+			expect(mockUserFind).toHaveBeenLastCalledWith({
+				_id: { $in: [idA, idB] },
+				isDeleted: { $eq: false },
+			});
+		});
+
+		it('lists nothing, without reading the users, for a store without orders', async () => {
+			stubReads([], []);
+
+			await expect(
+				as(storeA, () => service.getPromise('storeA')),
+			).resolves.toEqual([]);
+
+			expect(mockUserFind).not.toHaveBeenCalled();
+		});
 	});
 });
