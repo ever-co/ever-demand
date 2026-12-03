@@ -1,4 +1,4 @@
-import { of } from 'rxjs';
+import { EMPTY, of, throwError } from 'rxjs';
 import CarrierStatus from '@modules/server.common/enums/CarrierStatus';
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import { HomePage } from './main/home/home';
@@ -147,6 +147,43 @@ describe('Carrier order flow', () => {
 			return p;
 		};
 
+		it.each([
+			[
+				'refuses the order',
+				() =>
+					throwError(
+						() => new Error('Not allowed: this is not your order'),
+					),
+			],
+			['ends the order stream', () => EMPTY],
+		])(
+			'shows the order as taken when the API %s (another carrier took it, T-3089)',
+			async (_what, answer) => {
+				localStorage.setItem('orderId', 'o1');
+				orderRouter.get.mockImplementation(answer);
+				const p = new DriveToWarehousePage(
+					orderRouter as any,
+					carrierRouter as any,
+					carrierOrdersRouter as any,
+					store as any,
+					{
+						defaultLocation: () => ({
+							coords: { latitude: 42.69, longitude: 23.32 },
+						}),
+					} as any,
+					{} as any,
+					router as any,
+					navCtrl as any,
+					{} as any,
+					translate as any,
+				);
+				p.ionViewWillEnter();
+				await vi.waitFor(() =>
+					expect(p.isTakenFromAnotherCarrier).toBe(true),
+				);
+			},
+		);
+
 		it('take work selects the order for delivery', async () => {
 			await page().takeWork();
 			expect(
@@ -245,6 +282,38 @@ describe('Carrier order flow', () => {
 			expect(navCtrl.navigateRoot).toHaveBeenCalledWith(
 				'/main/starting-delivery',
 			);
+		});
+
+		it.each([
+			[
+				'refuses the order',
+				() =>
+					throwError(
+						() => new Error('Not allowed: this is not your order'),
+					),
+			],
+			['ends the order stream', () => EMPTY],
+		])(
+			'shows the order as taken when the API %s (another carrier picked it up, T-3089)',
+			async (_what, answer) => {
+				orderRouter.get.mockImplementation(answer);
+				const p = page();
+				p.ionViewWillEnter();
+				await vi.waitFor(() =>
+					expect(p.isTakenFromAnotherCarrier).toBe(true),
+				);
+			},
+		);
+
+		it('keeps the order on any other error of the stream', async () => {
+			orderRouter.get.mockImplementation(() =>
+				throwError(() => new Error('database down')),
+			);
+			const p = page();
+			p.ionViewWillEnter();
+			await vi.waitFor(() => expect(orderRouter.get).toHaveBeenCalled());
+			await new Promise((resolve) => setTimeout(resolve));
+			expect(p.isTakenFromAnotherCarrier).toBe(false);
 		});
 
 		it('with carrier competition the first carrier to pick up wins the order', async () => {

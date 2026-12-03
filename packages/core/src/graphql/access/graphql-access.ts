@@ -102,20 +102,28 @@ const ownCustomerByUserId = ownCustomerBy('userId');
 /** the customer id is the `customerId` argument */
 const ownCustomerByCustomerId = ownCustomerBy('customerId');
 /**
- * reads an order by its id: the resolver refuses a customer login on the
- * order of another customer (assertOwnCustomerOrder); staff as before
+ * reads an order by its id: the resolver and OrdersService.get refuse a login
+ * that is not the customer, the store or the assigned carrier of THAT order
+ * (helpers/orderAccess.ts, T-3089); admins read every order of the tenant
  */
 const customerOrder = {
 	roles: ['admin', 'warehouse', 'carrier', 'user'] as ActorRole[],
 };
 /**
- * creates an order for the customer in `createInput.userId`, which the
- * guard cannot read: the service refuses a customer login on another
- * customer (assertOwnCustomer in WarehousesOrdersService.create)
+ * creates an order for the customer in `createInput.userId` at the store in
+ * `createInput.warehouseId`, which the guard cannot read: the service refuses
+ * a customer login on another customer, and a store login on another store or
+ * on a customer that is not its own (assertMayCreateOrder in
+ * WarehousesOrdersService.create, T-3089)
  */
 const orderForCustomer = {
 	roles: ['admin', 'warehouse', 'user'] as ActorRole[],
 };
+/**
+ * pays an order: the customer of the order and admins (OrdersService.payWithStripe
+ * ties the login to the order)
+ */
+const customerOrAdmin = { roles: ['admin', 'user'] as ActorRole[] };
 
 export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	// tenants, signup and billing (tenant.types.graphql)
@@ -228,7 +236,7 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	// orders
 	getOrder: customerOrder,
 	createOrder: orderForCustomer,
-	payOrderWithStripe: 'public',
+	payOrderWithStripe: customerOrAdmin,
 	orders: store,
 	getCompletedOrdersInfo: store,
 	getOrderedUsersInfo: store,
@@ -281,6 +289,7 @@ export const GRAPHQL_ACCESS: Readonly<Record<string, GraphQLAccess>> = {
 	isUserExists: 'public',
 	isUserEmailExists: 'public',
 	getSocial: admin,
+	// a store login lists its own store's customers only (UsersService.getUsers, T-3089)
 	users: store,
 	getCountOfUsers: admin,
 	getCustomerMetrics: admin,

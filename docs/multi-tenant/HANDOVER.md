@@ -99,14 +99,14 @@ Follow-ups from the final review (low, no code yet):
   domain should win once custom domains ship.
 - Store and carrier usernames stay in the public types (the apps show them; the throttle is per address);
   `CarrierCreateInput.isDeleted` is accepted but ignored.
-Still open (follow-ups): the socket order listeners the shops call by order id have no ownership checks inside a
-tenant (customer records are owner-only now, DESIGN.md §5.3); tokens never expire (a removed admin's token still passes
+Still open (follow-ups): the store-scoped customer lists take any store id (customer records and orders are
+owner-only now, DESIGN.md §5.3); tokens never expire (a removed admin's token still passes
 token-argument checks); plan limits can be exceeded by parallel creates; admin / tenant caches are 30 s per process.
 
 ### Still to do
 
 1. PR to `develop`: [ever-co/ever-demand#1668](https://github.com/ever-co/ever-demand/pull/1668). Owner review; CI on GitHub is off (builds run in-cluster).
-2. Follow-ups: the admin customer page crash above (develop bug), Stripe Connect (tenants' own card payments), ownership checks on the socket order listeners, token expiry, email
+2. Follow-ups: the admin customer page crash above (develop bug), Stripe Connect (tenants' own card payments), token expiry, email
    verification, custom domains, social login in multi-tenant mode (tenant in the OAuth state), docs of the app env
    (`docs/latest-stack/*.md` still list the env without `TENANT*`).
 

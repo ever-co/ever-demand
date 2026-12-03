@@ -21,101 +21,54 @@ jest.mock('../../../auth/guards/fake-data.guard', () => ({
 }));
 
 import { OrderResolver } from '../../../graphql/orders/order.resolver';
-import { TenantContext } from '../../../tenant/tenant-context';
-import type { TenantCtx } from '../../../tenant/tenant-context';
 
 /**
- * getOrder reads an order by its id, which is guessable: a customer login
- * reads its own orders only (T-3084). Admins, stores, carriers and calls
- * without a login (the server's own) keep their access.
+ * getOrder reads an order by its id, which is guessable. Who may read which
+ * order is decided by OrdersService.get (its customer, its store, its
+ * assigned carrier or an order offered to a carrier, admins any; one answer
+ * for an order that is not there): see OrdersService.orderAccess.spec.ts and
+ * order-ownership.e2e-spec.ts. The resolver passes its answer on, and its
+ * error, unchanged (T-3084, T-3089).
  */
-describe('OrderResolver.getOrder: a customer login reads its own orders only (T-3084)', () => {
-	const t = '0000000000000000000000aa';
+describe('OrderResolver.getOrder: the answer of OrdersService.get', () => {
 	const orderOfA = { id: 'o1', user: { id: 'customerA' } };
-	let resolver: OrderResolver;
 
-	const as = (actor: TenantCtx['actor']) =>
-		TenantContext.run({ tenantId: t, actor }, () =>
-			resolver.getOrder(undefined, { id: 'o1' }),
-		);
-
-	beforeEach(() => {
-		const orders = { get: jest.fn(() => of(orderOfA)) } as any;
-		resolver = new OrderResolver(
-			orders,
+	const resolverOf = (get: jest.Mock) =>
+		new OrderResolver(
+			{ get } as any,
 			{} as any,
 			{} as any,
 			{} as any,
 			{} as any,
 			{} as any,
 		);
-	});
 
-	it('gives a customer its own order', async () => {
-		await expect(as({ id: 'customerA', role: 'user' })).resolves.toBe(
+	it('gives the order the service reads, for the id asked', async () => {
+		const get = jest.fn(() => of(orderOfA));
+
+		await expect(resolverOf(get).getOrder(undefined, { id: 'o1' })).resolves.toBe(
 			orderOfA,
 		);
+		expect(get).toHaveBeenCalledWith('o1');
 	});
 
-	it("refuses another customer's login on the order", async () => {
-		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
-			/this is not your order/,
-		);
-	});
-
-	it('refuses a customer login on an order that is not there, with the same error', async () => {
-		const orders = { get: jest.fn(() => of(null)) } as any;
-		resolver = new OrderResolver(
-			orders,
-			{} as any,
-			{} as any,
-			{} as any,
-			{} as any,
-			{} as any,
+	it("passes on the service's refusal, so nothing of the order is given", async () => {
+		const get = jest.fn(() =>
+			throwError(() => new Error('Not allowed: this is not your order')),
 		);
 
-		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
-			/this is not your order/,
-		);
-	});
-
-	it('refuses a customer login on an order id the service does not know, with the same error', async () => {
-		const orders = {
-			get: jest.fn(() =>
-				throwError(
-					() => new Error("Order with id 'o1' does not exists!"),
-				),
-			),
-		} as any;
-		resolver = new OrderResolver(
-			orders,
-			{} as any,
-			{} as any,
-			{} as any,
-			{} as any,
-			{} as any,
-		);
-
-		await expect(as({ id: 'customerB', role: 'user' })).rejects.toThrow(
-			/this is not your order/,
-		);
-		// staff keep the service's answer
 		await expect(
-			as({ id: 'a', role: 'admin', tenantRole: 'staff' }),
-		).rejects.toThrow(/does not exists/);
+			resolverOf(get).getOrder(undefined, { id: 'o1' }),
+		).rejects.toThrow(/this is not your order/);
 	});
 
-	it.each([
-		['an admin', { id: 'a', role: 'admin', tenantRole: 'staff' }],
-		['a store', { id: 's', role: 'warehouse' }],
-		['a carrier', { id: 'c', role: 'carrier' }],
-	] as const)('keeps the access of %s', async (_who, actor) => {
-		await expect(as(actor as TenantCtx['actor'])).resolves.toBe(orderOfA);
-	});
-
-	it('keeps the access of the server own calls (no login)', async () => {
-		await expect(resolver.getOrder(undefined, { id: 'o1' })).resolves.toBe(
-			orderOfA,
+	it("passes on the service's error for an order id it does not know", async () => {
+		const get = jest.fn(() =>
+			throwError(() => new Error("Order with id 'o1' does not exists!")),
 		);
+
+		await expect(
+			resolverOf(get).getOrder(undefined, { id: 'o1' }),
+		).rejects.toThrow(/does not exists/);
 	});
 });

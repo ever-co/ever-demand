@@ -31,7 +31,15 @@ import IOrderRouter, {
 } from '@modules/server.common/routers/IOrderRouter';
 import { asyncListener, observableListener, routerName } from '@pyro/io';
 import IService from '../IService';
-import { exhaustMap, first, switchMap, map } from 'rxjs/operators';
+import {
+	concatMap,
+	exhaustMap,
+	first,
+	switchMap,
+	map,
+	takeWhile,
+} from 'rxjs/operators';
+import { carrierLoginTakesNoNewOrders } from '../carriers/carrierTakesNoNewOrders';
 import { v1 as uuid } from 'uuid';
 import OrderProduct from '@modules/server.common/entities/OrderProduct';
 import { IOrderProductCreateObject } from '@modules/server.common/interfaces/IOrderProduct';
@@ -41,9 +49,18 @@ import Warehouse, {
 	WithFullProducts,
 } from '@modules/server.common/entities/Warehouse';
 import OrderStatus from '@modules/server.common/enums/OrderStatus';
+import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import User from '@modules/server.common/entities/User';
 import { ProductsService } from '../../services/products';
-import { Observable } from 'rxjs';
+import { defer, from, Observable } from 'rxjs';
+import {
+	assertOrderAccess,
+	ORDER_CUSTOMER_ONLY,
+	ORDER_PARTIES,
+	ORDER_NOT_ALLOWED_MESSAGE,
+	ORDER_READERS,
+	OrderParties,
+} from '../../helpers/orderAccess';
 import Stripe from 'stripe';
 import { createStripeClient } from '../../helpers/stripe';
 import { assertCardPaymentsAvailable } from '../../tenant/card-payments';
@@ -235,10 +252,139 @@ export class OrdersService extends DBService<Order>
 		await this.Model.insertMany(orders);
 	}
 
+	/**
+	 * Follows an order. A customer, store or carrier login reads the orders
+	 * it takes part in only (its customer, its store, its assigned carrier,
+	 * and for a carrier that takes new orders also an order offered for work,
+	 * i.e. without a carrier: the carrier app opens it before taking it);
+	 * admins and the server's own calls read any. An order that is not there
+	 * gets the answer of an order of somebody else (T-3089).
+	 *
+	 * The login is checked when the call starts and again on every later
+	 * emission, with the login of the call: a carrier that gave the order back
+	 * or lost it to another carrier gets nothing more, and the stream ends.
+	 */
 	@observableListener()
 	get(
 		id: Order['id'],
 		options: { populateWarehouse?: boolean; populateCarrier?: boolean } = {}
+	): Observable<Order> {
+		// later emissions come from other calls' events, in their context
+		const caller = TenantContext.capture();
+
+		return defer(() =>
+			TenantContext.run(caller, () => this._throwIfNotReadable(id))
+		).pipe(
+			switchMap(() =>
+				this._follow(id, options).pipe(
+					concatMap((order) =>
+						from(
+							TenantContext.run(caller, async () => ({
+								order,
+								readable: await this._mayRead(order),
+							}))
+						)
+					),
+					takeWhile(({ readable }) => readable),
+					map(({ order }) => order)
+				)
+			)
+		);
+	}
+
+	/**
+	 * Whether the login of the call may read the order (see `get`). Only a
+	 * refusal ends the stream: a lookup that failed (the database) is passed
+	 * on as an error, so a carrier is not told it lost an order it still has.
+	 */
+	private async _mayRead(order: Order | null): Promise<boolean> {
+		try {
+			await this._assertMayRead(order);
+			return true;
+		} catch (err) {
+			if ((err as Error)?.message === ORDER_NOT_ALLOWED_MESSAGE) {
+				return false;
+			}
+
+			throw err;
+		}
+	}
+
+	/**
+	 * Throws unless the login may read the order: see ORDER_READERS, and an
+	 * order offered for work (`_isOfferedForWork`) for a carrier login whose
+	 * carrier takes new orders (not blocked, inactive or deleted: the work
+	 * lists refuse it too, GeoLocationsOrdersService).
+	 */
+	private async _assertMayRead(order: Order | null): Promise<void> {
+		try {
+			// its customer, its store, its assigned carrier, admins: no lookup
+			assertOrderAccess(order, ORDER_READERS);
+			return;
+		} catch (refused) {
+			const actor = TenantContext.actor();
+
+			if (
+				actor?.role !== 'carrier' ||
+				order == null ||
+				!(await this._isOfferedForWork(order)) ||
+				carrierLoginTakesNoNewOrders(
+					await this.carriersService.getCurrent(actor.id)
+				)
+			) {
+				throw refused;
+			}
+		}
+	}
+
+	/**
+	 * Whether carriers are offered the order for work, as the carrier app's
+	 * work list offers it (GeoLocationsOrdersService.getOrdersForWork) and
+	 * CarriersOrdersService.selectedForDelivery lets a carrier login take it:
+	 * a delivery order, not cancelled, that its active store packed, which has
+	 * no carrier yet or, in a store where carriers compete, was only selected
+	 * by one. Any other order (not packed yet, takeaway, picked up, of an
+	 * inactive store) is no carrier's to read but its own carrier's.
+	 */
+	private async _isOfferedForWork(order: Order): Promise<boolean> {
+		const competing =
+			order.carrierStatus === OrderCarrierStatus.CarrierSelectedOrder;
+
+		if (
+			order.isDeleted ||
+			order.isCancelled ||
+			order.orderType !== DeliveryType.Delivery ||
+			order.warehouseStatus !== OrderWarehouseStatus.PackagingFinished ||
+			(order.carrierStatus !== OrderCarrierStatus.NoCarrier && !competing)
+		) {
+			return false;
+		}
+
+		const store = await this.warehousesService.getCurrent(order.warehouseId);
+
+		return (
+			store != null &&
+			store.isActive === true &&
+			!store.isDeleted &&
+			(!competing || store.carrierCompetition === true)
+		);
+	}
+
+	/** `_throwIfNotExists` for reads: the order must be readable for the login (see `get`). */
+	private async _throwIfNotReadable(orderId: string): Promise<void> {
+		const order = await super.get(orderId).pipe(first()).toPromise();
+		const exists = !!order && !order.isDeleted;
+
+		await this._assertMayRead(exists ? order : null);
+
+		if (!exists) {
+			throw Error(`Order with id '${orderId}' does not exists!`);
+		}
+	}
+
+	private _follow(
+		id: Order['id'],
+		options: { populateWarehouse?: boolean; populateCarrier?: boolean }
 	): Observable<Order> {
 		if (options.populateCarrier || options.populateWarehouse) {
 			return super.get(id).pipe(
@@ -485,8 +631,10 @@ export class OrdersService extends DBService<Order>
 		cardId: string,
 		shownCurrency?: string
 	): Promise<Order> {
+		// the customer of the order pays it (T-3089); checked first, so a login
+		// that is not it learns nothing about the order or the tenant's payments
+		await this._throwIfNotExists(orderId, ORDER_CUSTOMER_ONLY);
 		assertCardPaymentsAvailable();
-		await this._throwIfNotExists(orderId);
 
 		const callId = uuid();
 
@@ -1059,7 +1207,9 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async refundWithStripe(orderId: Order['id']): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order (the shops refund right after cancelling),
+		// its store and admins (T-3089); the rules below stay
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const callId = uuid();
 
@@ -1283,7 +1433,8 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async confirm(orderId: Order['id']): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order confirms it (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_CUSTOMER_ONLY);
 
 		const currentOrder = await this._get(orderId);
 
@@ -1575,7 +1726,8 @@ export class OrdersService extends DBService<Order>
 		orderId: Order['id'],
 		productsIds: string[]
 	): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const order = await this._get(orderId);
 
@@ -1629,7 +1781,8 @@ export class OrdersService extends DBService<Order>
 		productId: string,
 		comment: string
 	): Promise<Order> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		const order = await this._get(orderId);
 		// Throws a clear error for an unknown line or a bad comment, instead of
@@ -1670,7 +1823,8 @@ export class OrdersService extends DBService<Order>
 	 */
 	@asyncListener()
 	async cancel(orderId: Order['id']): Promise<Order | null> {
-		await this._throwIfNotExists(orderId);
+		// the customer of the order, its store and admins (T-3089)
+		await this._throwIfNotExists(orderId, ORDER_PARTIES);
 
 		// A delivered order must stay delivered: this listener is public too
 		assertOrderCanBeCancelled(await this._get(orderId));
@@ -2089,10 +2243,25 @@ export class OrdersService extends DBService<Order>
 		});
 	}
 
-	private async _throwIfNotExists(orderId: string): Promise<void> {
+	/**
+	 * Throws when the order is not there. With `parties`, a customer, store or
+	 * carrier login must also be one of them for THAT order (an admin, and the
+	 * server's own calls, may act on any), and is refused on an order that is
+	 * not there with the same error as on the order of somebody else, so the
+	 * call is no check whether an order id exists (T-3089).
+	 */
+	private async _throwIfNotExists(
+		orderId: string,
+		parties?: OrderParties
+	): Promise<void> {
 		const order = await super.get(orderId).pipe(first()).toPromise();
+		const exists = !!order && !order.isDeleted;
 
-		if (!order || order.isDeleted) {
+		if (parties) {
+			assertOrderAccess(exists ? order : null, parties);
+		}
+
+		if (!exists) {
 			throw Error(`Order with id '${orderId}' does not exists!`);
 		}
 	}

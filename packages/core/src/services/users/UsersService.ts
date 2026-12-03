@@ -34,7 +34,11 @@ import {
 	throwIfInvalidGeoPoint,
 } from '../../helpers/geoLocation';
 import { forgetCachedAccount } from '../../tenant/tenant-resolver';
-import { assertStoreCustomer } from '../../helpers/storeCustomer';
+import {
+	assertStoreCustomer,
+	storeCustomerIds,
+	storeOfLogin,
+} from '../../helpers/storeCustomer';
 import { v1 as uuid } from 'uuid';
 import {
 	distinctUntilChanged,
@@ -255,10 +259,22 @@ export class UsersService
 			sortObj[pagingOptions.sort.field] = pagingOptions.sort.sortBy;
 		}
 
-		return this.Model.find({
-			...findInput,
-			isDeleted: { $eq: false },
-		})
+		const filter = { ...findInput, isDeleted: { $eq: false } };
+
+		// a store login (the merchant app) lists the customers of its own store
+		// only, i.e. those with an order there (T-3089); admins list all
+		const storeId = storeOfLogin();
+		const scoped =
+			storeId === undefined
+				? filter
+				: {
+						$and: [
+							filter,
+							{ _id: { $in: await storeCustomerIds(storeId) } },
+						],
+				  };
+
+		return this.Model.find(scoped)
 			.sort(sortObj)
 			.skip(pagingOptions.skip)
 			.limit(pagingOptions.limit)

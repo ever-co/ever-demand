@@ -237,8 +237,10 @@ describe('a blocked or inactive carrier login sees no orders offered for work', 
 	}
 
 	beforeAll(async () => {
-		shop = new PyroClient();
+		// order calls need a login (T-3089): the fixtures are made by an admin,
+		// which may order for any customer
 		adminToken = await defaultAdminToken();
+		shop = new PyroClient({ token: adminToken });
 		admin = new PyroClient({ token: adminToken });
 
 		const product = await createProduct();

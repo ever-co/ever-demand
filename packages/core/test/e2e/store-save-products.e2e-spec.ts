@@ -25,8 +25,8 @@ import { DB_NAME, MONGO_URL } from './server';
  */
 describe('saving store settings or removing store products while orders take stock', () => {
 	let mongo: MongoClient;
-	// the customer's shop app
-	const shop = new PyroClient();
+	// the customer's shop app, with the login token it gets at registration
+	let shop: PyroClient;
 	let customerId: string;
 
 	/** A new store with one product per `counts` entry, and its merchant app. */
@@ -112,10 +112,14 @@ describe('saving store settings or removing store products while orders take sto
 	beforeAll(async () => {
 		mongo = await MongoClient.connect(MONGO_URL);
 
-		const customer = await shop.call<{ _id: string }>(
-			'user-auth',
-			'register',
-			{
+		// order calls need the customer's login (T-3089)
+		const signup = new PyroClient();
+		let registered: { user: { _id: string }; token: string };
+		try {
+			registered = await signup.call<{
+				user: { _id: string };
+				token: string;
+			}>('user-auth', 'registerWithToken', {
 				user: {
 					email: `store_save_${unique()}@example.com`,
 					firstName: 'Store',
@@ -124,13 +128,18 @@ describe('saving store settings or removing store products while orders take sto
 					geoLocation: geoLocation(),
 				},
 				password: 'store-save-password',
-			},
-		);
-		customerId = customer._id;
+			});
+		} finally {
+			signup.close();
+		}
+		const { user, token } = registered;
+
+		customerId = user._id;
+		shop = new PyroClient({ token });
 	});
 
 	afterAll(async () => {
-		shop.close();
+		shop?.close();
 		await mongo?.close();
 	});
 

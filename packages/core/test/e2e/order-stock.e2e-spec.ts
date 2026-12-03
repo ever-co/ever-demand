@@ -24,6 +24,8 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 	const CUSTOMERS = 6;
 	// one socket per customer, as each shop app has its own
 	const shops: PyroClient[] = [];
+	/** a second device of each customer (same login), for calls at once on one order */
+	const secondDevices: PyroClient[] = [];
 	const customerIds: string[] = [];
 	let mongo: MongoClient;
 
@@ -120,13 +122,15 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 		mongo = await MongoClient.connect(MONGO_URL);
 
 		for (let i = 0; i < CUSTOMERS; i++) {
-			const shop = new PyroClient();
-			shops.push(shop);
-
-			const customer = await shop.call<{ _id: string }>(
-				'user-auth',
-				'register',
-				{
+			// order calls need the customer's login (T-3089), which the shop
+			// gets at registration
+			const signup = new PyroClient();
+			let registered: { user: { _id: string }; token: string };
+			try {
+				registered = await signup.call<{
+					user: { _id: string };
+					token: string;
+				}>('user-auth', 'registerWithToken', {
 					user: {
 						email: `race_${unique()}@example.com`,
 						firstName: 'Race',
@@ -135,14 +139,21 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 						geoLocation: geoLocation(),
 					},
 					password: 'race-password',
-				}
-			);
-			customerIds.push(customer._id);
+				});
+			} finally {
+				signup.close();
+			}
+			const { user, token } = registered;
+
+			shops.push(new PyroClient({ token }));
+			secondDevices.push(new PyroClient({ token }));
+			customerIds.push(user._id);
 		}
 	});
 
 	afterAll(async () => {
 		shops.forEach((shop) => shop.close());
+		secondDevices.forEach((device) => device.close());
 		await mongo?.close();
 	});
 
@@ -253,7 +264,8 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 		}
 
 		// each customer adds two lines from two devices at the same moment
-		// (the shop socket and the next one), for all orders at once
+		// (the shop socket and a second device of the same customer), for all
+		// orders at once
 		const addMore = (
 			device: PyroClient,
 			i: number,
@@ -272,7 +284,7 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 		const results = await Promise.allSettled(
 			created.flatMap((_order, i) => [
 				addMore(shops[i], i, first, 2),
-				addMore(shops[(i + 1) % CUSTOMERS], i, second, 1),
+				addMore(secondDevices[i], i, second, 1),
 			])
 		);
 
@@ -682,7 +694,7 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 			await ordersWithLinesToRemove();
 
 		// each customer comments on every line of the order at once, from
-		// one device, while adding 2 more x first from the next one
+		// one device, while adding 2 more x first from a second device
 		const results = await Promise.allSettled(
 			created.flatMap((order, i) => [
 				...order.products.map((line, k) =>
@@ -694,7 +706,7 @@ describe('orders racing for the last items keep orders and stock consistent', ()
 						`note ${k}`
 					)
 				),
-				shops[(i + 1) % CUSTOMERS].call(
+				secondDevices[i].call(
 					'warehouse-orders',
 					'addMore',
 					warehouseId,

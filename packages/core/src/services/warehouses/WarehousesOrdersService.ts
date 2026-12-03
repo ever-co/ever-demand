@@ -48,7 +48,11 @@ import OrderWarehouseStatus from '@modules/server.common/enums/OrderWarehouseSta
 import OrderCarrierStatus from '@modules/server.common/enums/OrderCarrierStatus';
 import DeliveryType from '@modules/server.common/enums/DeliveryType';
 import User from '@modules/server.common/entities/User';
-import { assertOwnCustomer } from '../../helpers/ownCustomer';
+import {
+	assertMayCreateOrder,
+	assertOrderAccess,
+	ORDER_PARTIES,
+} from '../../helpers/orderAccess';
 
 /**
  * Warehouses Orders Service
@@ -212,8 +216,9 @@ export class WarehousesOrdersService
 		waitForCompletion,
 		options,
 	}: IOrderCreateInput): Promise<Order> {
-		// a customer login orders for itself only (admins and stores for any)
-		assertOwnCustomer(userId);
+		// a customer login orders for itself, a store login at its own store for
+		// its customers, a carrier login not at all (admins for any, T-3089)
+		await assertMayCreateOrder(userId, warehouseId);
 
 		if (!options) {
 			options = {};
@@ -286,6 +291,13 @@ export class WarehousesOrdersService
 	 */
 	@asyncListener()
 	async userComplete(orderId): Promise<Order> {
+		// the customer of the order, its store and admins (T-3089); `get` gives
+		// a login that is none of them the answer of an order that is not there
+		assertOrderAccess(
+			await this.ordersService.get(orderId).pipe(first()).toPromise(),
+			ORDER_PARTIES
+		);
+
 		const order = await this.ordersService.update(orderId, {
 			waitForCompletion: false,
 		});
@@ -309,6 +321,10 @@ export class WarehousesOrdersService
 			.get(orderId)
 			.pipe(first())
 			.toPromise();
+
+		// the customer of the order, its store and admins (T-3089), before the
+		// order's own details are compared with the arguments below
+		assertOrderAccess(existedOrder, ORDER_PARTIES);
 
 		if (existedOrder.warehouseId !== warehouseId) {
 			throw new Error(
@@ -393,6 +409,10 @@ export class WarehousesOrdersService
 		productId: string,
 		orderType?: DeliveryType
 	): Promise<Order> {
+		// before the existence checks below: they would tell a login whether a
+		// customer, store or product id exists (create() checks again)
+		await assertMayCreateOrder(userId, warehouseId);
+
 		await this.usersService.throwIfNotExists(userId);
 		await this.warehousesService.throwIfNotExists(warehouseId);
 		await this.productsService.throwIfNotExists(productId);
@@ -426,6 +446,10 @@ export class WarehousesOrdersService
 			.get(orderId)
 			.pipe(first())
 			.toPromise();
+
+		// the customer of the order, its store and admins (T-3089): `get` also
+		// lets the assigned carrier read it, which may not cancel it
+		assertOrderAccess(order, ORDER_PARTIES);
 
 		if (order == null) {
 			throw new Error(

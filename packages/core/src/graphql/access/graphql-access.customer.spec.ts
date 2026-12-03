@@ -106,6 +106,22 @@ describe("customer data: the customer's own record only (T-3084)", () => {
 		expect(isAllowed(GRAPHQL_ACCESS.createOrder, carrier, args)).toBe(false);
 	});
 
+	it('pays an order for the customer login and admins only, never anonymously, a store or a carrier (the service ties it to the order, T-3089)', () => {
+		const args = { orderId: 'o1', cardId: 'c1' };
+
+		for (const ctx of [customerA, admin]) {
+			expect(isAllowed(GRAPHQL_ACCESS.payOrderWithStripe, ctx, args)).toBe(
+				true,
+			);
+		}
+
+		for (const ctx of [anonymous, store, carrier]) {
+			expect(isAllowed(GRAPHQL_ACCESS.payOrderWithStripe, ctx, args)).toBe(
+				false,
+			);
+		}
+	});
+
 	it('keeps registration, login and the existence checks open', () => {
 		for (const op of [
 			'registerUser',

@@ -123,8 +123,10 @@ describe('a carrier login takes only the orders offered to carriers', () => {
 
 	beforeAll(async () => {
 		mongo = await MongoClient.connect(MONGO_URL);
-		shop = new PyroClient();
+		// order calls need a login (T-3089): the fixtures are made by an admin,
+		// which may order for any customer
 		adminToken = await defaultAdminToken();
+		shop = new PyroClient({ token: adminToken });
 		admin = new PyroClient({ token: adminToken });
 
 		const product = await createProduct();

@@ -170,7 +170,9 @@ describe('order status changes that come at once', () => {
 
 	beforeAll(async () => {
 		mongo = await MongoClient.connect(MONGO_URL);
-		shop = new PyroClient();
+		// order calls need a login (T-3089): the fixtures are made by an admin,
+		// which may order for any customer
+		shop = new PyroClient({ token: await defaultAdminToken() });
 		admin = new PyroClient({ token: await defaultAdminToken() });
 
 		const warehouse = await createWarehouse();
